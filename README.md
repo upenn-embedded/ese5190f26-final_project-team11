@@ -6,9 +6,9 @@
 
 | Team Member Name | Email Address       |
 |------------------|---------------------|
-| [Name 1]         | [Email 1]           |
-| [Name 2]         | [Email 2]           |
-| [Name 3]         | [Email 3]           |
+| [Elizabeth Luo]         | [eluo@engineering.upenn.edu]           |
+| [Owen Tuleya]         | [otuleya@engineering.upenn.edu]           |
+| [Ajay Sheth]         | [shethab@engineering.upenn.edu]           |
 
 **GitHub Repository URL:**
 
