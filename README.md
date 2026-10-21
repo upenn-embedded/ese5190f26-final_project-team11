@@ -6,11 +6,11 @@
 
 | Team Member Name | Email Address       |
 |------------------|---------------------|
-| [Elizabeth Luo]         | [eluo@engineering.upenn.edu]           |
-| [Owen Tuleya]         | [otuleya@engineering.upenn.edu]           |
-| [Ajay Sheth]         | [shethab@engineering.upenn.edu]           |
+| Elizabeth Luo        | eluo@engineering.upenn.edu           |
+| Owen Tuleya         | otuleya@engineering.upenn.edu           |
+| Ajay Sheth       | shethab@engineering.upenn.edu           |
 
-**GitHub Repository URL:**
+**GitHub Repository URL:** https://github.com/upenn-embedded/ese5190f26-final_project-team11
 
 **GitHub Pages Website URL:** [for final submission]*
 
