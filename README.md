@@ -28,6 +28,7 @@ Maintaining a starter requires regular feeding to ensure the starter is active. 
 
 ### 4. Design Sketches
 
+![Sketch](./final_project_sketch.jpg)
 ### 5. Software Requirements Specification (SRS)
 
 **5.1 Definitions, Abbreviations**
