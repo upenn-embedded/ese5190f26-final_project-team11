@@ -32,7 +32,7 @@ Maintaining a starter requires regular feeding to ensure the starter is active. 
 
 **5.1 Definitions, Abbreviations**
 
-Here, you will define any special terms, acronyms, or abbreviations you plan to use for hardware
+No special terms / acronyms
 
 **5.2 Functionality**
 
@@ -47,7 +47,7 @@ Here, you will define any special terms, acronyms, or abbreviations you plan to 
 
 **6.1 Definitions, Abbreviations**
 
-Here, you will define any special terms, acronyms, or abbreviations you plan to use for hardware
+No special terms / acronyms
 
 **6.2 Functionality**
 
