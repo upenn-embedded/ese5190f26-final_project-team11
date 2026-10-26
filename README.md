@@ -1,6 +1,6 @@
 # Final Project
 
-**Team Number:**
+**Team Number:** 11
 
 **Team Name:**
 
@@ -18,7 +18,11 @@
 
 ### 1. Abstract
 
+Our project is an interactive sourdough starter monitoring system, similar to the idea of a virtual pet. The device will use temperature and the starter's rise to monitor fermentation activity. Using the sensor data and other analysis, the system estimated the fermentation state and provides feedback through a display and includes indicators for feeding times. 
+
 ### 2. Motivation
+
+Maintaining a starter requires regular feeding to ensure the starter is active. Fermentation rates can vary depending on temperature, feeding ratios, and starter activity, making it difficult to determine when the starter is at its peak. This project makes it easier to maintain a sourdough starter and provides more accurate feedback than just the standard visual cues. This project is interesting as the application has many variables, which will make the final testing of various scenarios more complicated. The project also includes many visual graphics aspects and human interaction. 
 
 ### 3. System Block Diagram
 
@@ -34,10 +38,11 @@ Here, you will define any special terms, acronyms, or abbreviations you plan to 
 
 | ID     | Description                                                                                                                                                                                                              |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| SRS-01 | The IMU 3-axis acceleration will be measured with 16-bit depth every 100 milliseconds +/-10 milliseconds                                                                                                                 |
-| SRS-02 | The distance sensor shall operate and report values at least every .5 seconds.                                                                                                                                           |
-| SRS-03 | Upon non-nominal distance detected (i.e., the trap mechanism has changed at least 10 cm from the nominal range), the system shall be able to detect the change and alert the user in a timely manner (within 5 seconds). |
-| SRS-04 | Upon a request from the user, the system shall get an image from the internal camera and upload the image to the user system within 10s.                                                                                 |
+| SRS-01 | Periodically measure temperature and distance and filter measurements to reduce noise, reject invalid readings (evevry minute)                                                                                                         |
+| SRS-02 | Identify fermentation stage using the starter height over time, manually validate based on our decisions (every 10 minutes)
+                                                                                                                                          |
+| SRS-03 | Display the stage and provide notifications through visual + secondary source for when starter needs feeding, simulate different stages and check for correct display and notifications (as needed, average over an 8 hour time frame) |
+| SRS-04 | Algorithm/model to predict peak times and when feeding is required, find test data to validate                                                                                 |
 
 ### 6. Hardware Requirements Specification (HRS)
 
@@ -49,25 +54,36 @@ Here, you will define any special terms, acronyms, or abbreviations you plan to 
 
 | ID     | Description                                                                                                                        |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------- |
-| HRS-01 | A distance sensor shall be used for obstacle detection. The sensor shall detect obstacles at a maximum distance of at least 10 cm. |
-| HRS-02 | A noisemaker shall be inside the trap with a strength of at least 55 dB.                                                           |
-| HRS-03 | An electronic motor shall be used to reset the trap remotely and have a torque of 40 Nm in order to reset the trap mechanism.      |
-| HRS-04 | A camera sensor shall be used to capture images of the trap interior. The resolution shall be at least 480p.                       |
+| HRS-01 | Distance sensor detects changes in starter height, able to detect 5mm difference at a disatnce of 15-20 cm, manually position test heights and compare sensor readings |
+| HRS-02 | Analog temperature-sensor measures temperatures between 15-40 C, within 3 C after calibration, compare to reference temperatures                                                           |
+| HRS-03 | I2C OLED display and LED/buzzer for alerts that is large enough to be easily read   |
+| HRS-04 | Securely position sensors and wires so that device can be moved, lar lid removed, turned over, etc                       |
 
 ### 7. Bill of Materials (BOM)
 
 
 ### 8. Final Demo Goals
 
+Starter normally rises over a period of several hours, which we cannot demo in the time frame. We will include a time lapse and simulated live demo by moving something closer to the sensor, showing the different displays and notifications. 
+
 
 ### 9. Sprint Planning
 
 | Milestone  | Functionality Achieved | Distribution of Work |
 | ---------- | ---------------------- | -------------------- |
-| Sprint #1  |                        |                      |
-| Sprint #2  |                        |                      |
-| MVP Demo   |                        |                      |
-| Final Demo |                        |                      |
+| Sprint #1  |     Finalize system design and components, establish communication with sensors and display      |  Elizabeth- Assemble sensor circuits
+Owen- CAD enclosure + sensor mount
+Ajay- Set up peripheral communication
+                    |
+| Sprint #2  |       Integrate sensor readings, implement filtering, tracking, develop OLED interface and controls   | Elizabeth- Implement filtering and algorithm
+Owen- Fabricate enclosure
+Ajay- Develop display and controls
+|
+| MVP Demo   |          Measures starter height and temperature, identifies fermentation stages, updates display accordingly              |              Together work on integration and troubleshooting        |
+| Final Demo |          Add on feeding interactions, increase reliability of fermentation-state detection and prediction              |              Elizabeth- Refine algorithm for prediction
+Owen- Finalize mechanical assembly
+Ajay- Validate sensor measurements
+        |
 
 **This is the end of the Project Proposal section. The remaining sections will be filled out based on the milestone schedule.**
 
