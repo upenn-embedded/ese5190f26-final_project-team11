@@ -70,19 +70,10 @@ Starter normally rises over a period of several hours, which we cannot demo in t
 
 | Milestone  | Functionality Achieved | Distribution of Work |
 | ---------- | ---------------------- | -------------------- |
-| Sprint #1  |     Finalize system design and components, establish communication with sensors and display      |  Elizabeth- Assemble sensor circuits
-Owen- CAD enclosure + sensor mount
-Ajay- Set up peripheral communication
-                    |
-| Sprint #2  |       Integrate sensor readings, implement filtering, tracking, develop OLED interface and controls   | Elizabeth- Implement filtering and algorithm
-Owen- Fabricate enclosure
-Ajay- Develop display and controls
-|
+| Sprint #1  |     Finalize system design and components, establish communication with sensors and display      |  Elizabeth- Assemble sensor circuits; Owen- CAD enclosure + sensor mount; Ajay- Set up peripheral communication   |
+| Sprint #2  |       Integrate sensor readings, implement filtering, tracking, develop OLED interface and controls   | Elizabeth- Implement filtering and algorithm; Owen- Fabricate enclosure; Ajay- Develop display and controls |
 | MVP Demo   |          Measures starter height and temperature, identifies fermentation stages, updates display accordingly              |              Together work on integration and troubleshooting        |
-| Final Demo |          Add on feeding interactions, increase reliability of fermentation-state detection and prediction              |              Elizabeth- Refine algorithm for prediction
-Owen- Finalize mechanical assembly
-Ajay- Validate sensor measurements
-        |
+| Final Demo |          Add on feeding interactions, increase reliability of fermentation-state detection and prediction              |              Elizabeth- Refine algorithm for prediction; Owen- Finalize mechanical assembly; Ajay- Validate sensor measurements       |
 
 **This is the end of the Project Proposal section. The remaining sections will be filled out based on the milestone schedule.**
 
