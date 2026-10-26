@@ -60,7 +60,7 @@ No special terms / acronyms
 
 ### 7. Bill of Materials (BOM)
 
-
+[BOM]([https://docs.google.com/spreadsheets/d/1BXuWdwgSTqPRI9hT9iyfIWgqCoO9I4r5VdBKyx0qt_k/edit?gid=2071228825#gid=2071228825])
 ### 8. Final Demo Goals
 
 Starter normally rises over a period of several hours, which we cannot demo in the time frame. We will include a time lapse and simulated live demo by moving something closer to the sensor, showing the different displays and notifications. 
