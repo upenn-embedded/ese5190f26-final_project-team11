@@ -60,6 +60,8 @@ No special terms / acronyms
 
 ### 7. Bill of Materials (BOM)
 
+We will use the ATmega328PB as the microcontroller for sensor readings, timing, output control, and monitoring logic. We will use an analog sensor and distance sensor to monitor the state of the sourdough starter. We will have an OLED display to show the temperature and fermentation activity, and an LED/buzzer to indicate when to feed. We will require some power supply and voltage regulators to provide stable voltages to the microcontroller and the different power requirements.
+
 [BOM]([https://docs.google.com/spreadsheets/d/1BXuWdwgSTqPRI9hT9iyfIWgqCoO9I4r5VdBKyx0qt_k/edit?gid=2071228825#gid=2071228825])
 ### 8. Final Demo Goals
 
