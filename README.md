@@ -26,7 +26,7 @@ Maintaining a starter requires regular feeding to ensure the starter is active. 
 
 ### 3. System Block Diagram
 
-![Sketch](./ese519finalprojectblockdiagra.png)
+![Sketch](./ese519finalprojectblockdiagram.png)
 
 ### 4. Design Sketches
 
