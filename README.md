@@ -44,7 +44,9 @@ No special terms / acronyms
 | SRS-01 | Periodically measure temperature and distance and filter measurements to reduce noise, reject invalid readings (evevry minute)  |
 | SRS-02 | Identify fermentation stage using the starter height over time, manually validate based on our decisions (every 10 minutes) |
 | SRS-03 | Display the stage and provide notifications through visual + secondary source for when starter needs feeding, simulate different stages and check for correct display and notifications (as needed, average over an 8 hour time frame) |
-| SRS-04 | Algorithm/model to predict peak times and when feeding is required, find test data to validate                                                                                 |
+| SRS-04 | Algorithm/model to predict peak times and when feeding is required, find test data to validate |
+| SRS-05 | If the container is too cold, use a thermoelectric cooler to heat it back up |
+| SRS-06 | Ability to set when you want to make bread by and have it tell you the amount it needs to be fed and what ratio |
 
 ### 6. Hardware Requirements Specification (HRS)
 
