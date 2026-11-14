@@ -87,7 +87,11 @@ Starter normally rises over a period of several hours, which we cannot demo in t
 ## Sprint Review #1
 
 ### Last week's progress
-Hardware- set up the thermistor and distance sensor.
+Hardware- set up the thermistor and distance sensor. Did general CAD for set up, giving a place to put the jar, a spot for the led to go, and a housing for the electronics.
+
+
+![Sketch](./ese519finalprojectcad.png)
+
 
 Firmware- take thermistor readings every minute, distance readings every 5 minutes. For both, take three readings 100 ms apart and average to get the final measurement. Calculate the rate of change of the distance to track growth. 
 
