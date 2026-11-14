@@ -96,11 +96,12 @@ Hardware- set up the thermistor and distance sensor. Did general CAD for set up,
 Firmware- take thermistor readings every minute, distance readings every 5 minutes. For both, take three readings 100 ms apart and average to get the final measurement. Calculate the rate of change of the distance to track growth. 
 
 ### Current state of project
-Camera that we had requested is out of stock so need to pivot to finding something else, will have to wait on that to come in.
+Camera that we had requested is out of stock so need to pivot to finding something else, will have to wait on that to come in. Otherwise, CAD just needs to be finalized then printed and electronics just need to be finished testing and then integrated into one system slowly.
 
 ### Next week's plan
-Hardware- set up the heating element, integrate with thermistor through PID to keep constant temperature
+Hardware- set up the heating element, integrate with thermistor through PID to keep constant temperature. Laser Cut if time permits.
 
+Firmware - Integrate sensor readings and start implementing fermentation tracking.
 
 ## Sprint Review #2
 
