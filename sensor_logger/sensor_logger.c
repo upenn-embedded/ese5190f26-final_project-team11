@@ -1,14 +1,3 @@
-// Bare-metal ATmega328PB logger.
-// Build for a 16 MHz clock, for example:
-// avr-gcc -mmcu=atmega328pb -DF_CPU=16000000UL -Os \
-//   sensor_logger.c -lm -o sensor_logger.elf
-//
-// US-100: TRIG/TX -> PD2, ECHO/RX -> PD3, VCC -> 3-5 V, GND -> GND.
-// Remove the US-100 jumper for trigger/echo mode.
-// Thermistor divider: AVCC -> 10 kOhm resistor -> ADC0/PC0 ->
-// 10 kOhm NTC thermistor -> GND.
-// Serial output: USART0 TX (PD1), 9600 baud.
-
 #ifndef F_CPU
 #define F_CPU 16000000UL
 #endif
