@@ -10,6 +10,16 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+// Active-high PWM control input of an external TEC driver on PB3 (OC2A).
+#define HEATER_INTERVAL_MS 1000UL
+#define HEATER_SETPOINT_C 25.0f
+#define HEATER_CUTOFF_CENTI_C 3500
+#define HEATER_MIN_VALID_CENTI_C 0
+#define HEATER_MAX_PWM 76U  // 76 / 255 is approximately 30% duty.
+#define HEATER_KP 0.08f      // Duty fraction per degree C.
+#define HEATER_KI 0.0005f    // Duty fraction per degree C-second.
+#define HEATER_KD 0.10f      // Duty fraction per degree C/sec.
+
 #define TEMPERATURE_INTERVAL_MS 60000UL
 #define DISTANCE_INTERVAL_MS 300000UL
 #define ECHO_TIMEOUT_TICKS 60000U
@@ -138,6 +148,65 @@ static bool read_temperature_centi_c(int32_t *temperature_centi_c) {
     return true;
 }
 
+static uint8_t heater_pwm;
+static bool heater_fault;
+
+static void heater_init(void) {
+    PORTB &= (uint8_t)~_BV(PB3);
+    DDRB |= _BV(PB3);
+    // Timer2 phase-correct PWM, prescaler 64: about 490 Hz at 16 MHz.
+    TCCR2A = _BV(WGM20);
+    OCR2A = 0;
+    TCCR2B = _BV(CS22);
+}
+
+static void heater_set_pwm(uint8_t pwm) {
+    OCR2A = pwm;
+    // At zero, disconnect the timer and drive PB3 low through PORTB.
+    TCCR2A = _BV(WGM20) | (pwm != 0U ? _BV(COM2A1) : 0U);
+    heater_pwm = pwm;
+}
+
+static void heater_update(float dt_seconds) {
+    static float integral;
+    static float previous_c;
+    static float filtered_slope;
+    static bool have_previous;
+    int32_t temperature_centi_c;
+
+    // A disconnected, shorted, implausibly cold, or overheated sensor
+    // disables the driver until reset.
+    if (heater_fault || !read_temperature_centi_c(&temperature_centi_c) ||
+        temperature_centi_c < HEATER_MIN_VALID_CENTI_C ||
+        temperature_centi_c >= HEATER_CUTOFF_CENTI_C) {
+        heater_fault = true;
+        heater_set_pwm(0U);
+        return;
+    }
+
+    const float temperature_c = temperature_centi_c / 100.0f;
+    if (have_previous) {
+        const float slope = (temperature_c - previous_c) / dt_seconds;
+        filtered_slope += 0.25f * (slope - filtered_slope);
+    }
+    previous_c = temperature_c;
+    have_previous = true;
+
+    const float error = HEATER_SETPOINT_C - temperature_c;
+    const float max_duty = HEATER_MAX_PWM / 255.0f;
+    const float pd = HEATER_KP * error - HEATER_KD * filtered_slope;
+    const float output_before_integrating = pd + integral;
+    // Integrate only when the error can move the output out of saturation.
+    if ((error > 0.0f && output_before_integrating < max_duty) ||
+        (error < 0.0f && output_before_integrating > 0.0f)) {
+        integral += HEATER_KI * error * dt_seconds;
+        integral = fminf(max_duty, fmaxf(0.0f, integral));
+    }
+
+    const float duty = fminf(max_duty, fmaxf(0.0f, pd + integral));
+    heater_set_pwm((uint8_t)(duty * 255.0f + 0.5f));
+}
+
 static bool read_distance_tenths_cm(uint32_t *distance_tenths_cm) {
     // Trigger pulse: at least 10 us HIGH.
     PORTD &= (uint8_t)~(1U << PD2);
@@ -237,6 +306,10 @@ static void take_and_print_sample(uint32_t elapsed_ms, bool sample_distance) {
         previous_distance_ms = elapsed_ms;
         have_previous_distance = true;
     }
+    uart_putc(',');
+    uart_print_u32(((uint32_t)heater_pwm * 100U + 127U) / 255U);
+    uart_putc(',');
+    uart_putc(heater_fault ? '1' : '0');
     uart_print("\r\n");
 }
 
@@ -246,20 +319,29 @@ int main(void) {
     DDRD &= (uint8_t)~(1U << PD3);
     PORTD &= (uint8_t)~(1U << PD2);
 
+    heater_init();
     uart_init();
     adc_init();
     timer_init();
     sei();
 
     uart_print("US-100 trigger/echo mode; jumper removed\r\n");
-    uart_print("elapsed_ms,distance_cm,temperature_c,distance_change_cm,distance_rate_cm_per_min\r\n");
+    uart_print("elapsed_ms,distance_cm,temperature_c,distance_change_cm,distance_rate_cm_per_min,"
+               "heater_duty_pct,heater_fault\r\n");
 
     uint32_t last_temperature_ms = millis_now();
     uint32_t last_distance_ms = last_temperature_ms;
+    uint32_t last_heater_ms = last_temperature_ms;
+    heater_update(HEATER_INTERVAL_MS / 1000.0f);
     take_and_print_sample(0U, true);
 
     for (;;) {
         const uint32_t now = millis_now();
+        const uint32_t heater_elapsed_ms = now - last_heater_ms;
+        if (heater_elapsed_ms >= HEATER_INTERVAL_MS) {
+            last_heater_ms = now;
+            heater_update(heater_elapsed_ms / 1000.0f);
+        }
         if ((uint32_t)(now - last_temperature_ms) >= TEMPERATURE_INTERVAL_MS) {
             last_temperature_ms += TEMPERATURE_INTERVAL_MS;
             const bool sample_distance =
