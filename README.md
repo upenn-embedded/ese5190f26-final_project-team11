@@ -106,9 +106,10 @@ Firmware - Integrate sensor readings and start implementing fermentation trackin
 ## Sprint Review #2
 
 ### Last week's progress
-Hardware- added reset button for weighing, heating element, tested accuracies 
+Hardware- added reset button for weighing, heating element (See IMG_2366.MOV for video to see rising states, reset, temp sensor readings)
 
 Firmware- Added PID, validated sensors, output (see validation.md)
+
 
 ### Current state of project
 Have all of the functionality done, need to actually put everything in the proper setting
