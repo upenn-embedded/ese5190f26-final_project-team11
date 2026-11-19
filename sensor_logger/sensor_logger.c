@@ -40,9 +40,10 @@
 
 // Set to 0 after bench testing to restore minute-scale operation.
 #define FAST_TEST_MODE 1
+#define DISPLAY_INTERVAL_MS 500UL
 #if FAST_TEST_MODE
 #define TEMPERATURE_INTERVAL_MS 3000UL
-#define DISTANCE_INTERVAL_MS 3000UL
+#define DISTANCE_INTERVAL_MS 500UL
 #else
 #define TEMPERATURE_INTERVAL_MS 60000UL
 #define DISTANCE_INTERVAL_MS 300000UL
@@ -56,7 +57,7 @@
 #define THERMISTOR_NOMINAL_TEMP_K 298.15f
 #define THERMISTOR_BETA 3950.0f
 
-// Connect a normally-open feeding button between PD7 and GND.
+// Connect a normally-open feeding button between PC5 and GND.
 #define FEED_BUTTON_DEBOUNCE_MS 30U
 
 static volatile uint32_t system_millis;
@@ -75,7 +76,7 @@ static void display_reset_after_feeding(void);
 
 ISR(TIMER0_COMPA_vect) {
     ++system_millis;
-    const bool pressed = (PIND & _BV(PD7)) == 0U;
+    const bool pressed = (PINC & _BV(PC5)) == 0U;
     if (pressed == feed_button_pressed) {
         feed_button_count = 0U;
     } else if (++feed_button_count >= FEED_BUTTON_DEBOUNCE_MS) {
@@ -292,9 +293,11 @@ static bool read_distance_tenths_cm(uint32_t *distance_tenths_cm) {
     return true;
 }
 
-static bool read_average_distance(uint32_t *distance_tenths_cm) {
-    uint32_t sum = 0;
-    uint8_t valid_pings = 0;
+static bool read_median_distance(uint32_t *distance_tenths_cm) {
+    uint32_t sum = 0U;
+    uint32_t minimum = UINT32_MAX;
+    uint32_t maximum = 0U;
+    uint8_t valid_pings = 0U;
 
     for (uint8_t ping = 0; ping < DISTANCE_PING_COUNT; ++ping) {
         if (ping > 0U) {
@@ -303,14 +306,21 @@ static bool read_average_distance(uint32_t *distance_tenths_cm) {
         uint32_t distance;
         if (read_distance_tenths_cm(&distance)) {
             sum += distance;
+            if (distance < minimum) {
+                minimum = distance;
+            }
+            if (distance > maximum) {
+                maximum = distance;
+            }
             ++valid_pings;
         }
     }
 
-    if (valid_pings < 2U) {
+    // A median of three needs three valid echoes. Reject incomplete batches.
+    if (valid_pings != 3U) {
         return false;
     }
-    *distance_tenths_cm = (sum + valid_pings / 2U) / valid_pings;
+    *distance_tenths_cm = sum - minimum - maximum;
     return true;
 }
 
@@ -324,6 +334,9 @@ static bool read_average_distance(uint32_t *distance_tenths_cm) {
 #define TFT_WHITE 0xFFFFU
 #define TFT_GREEN 0x07E0U
 #define TFT_RED 0xF800U
+#define TFT_DEEP_RED 0xB800U
+#define TFT_YELLOW 0xFFE0U
+#define TFT_YELLOW_GREEN 0xAFE0U
 #define TFT_BACKGROUND 0x0000U
 
 static void tft_spi_byte(uint8_t value) {
@@ -516,6 +529,8 @@ static bool rise_percent_valid;
 static int32_t rise_tenths_percent;
 static int32_t peak_rise_tenths_percent;
 static uint8_t decline_samples;
+static bool peak_candidate_valid;
+static int32_t peak_candidate_tenths_percent;
 static uint32_t last_state_sample_ms;
 static bool state_has_sample;
 static bool has_collapsed;
@@ -530,11 +545,22 @@ static const char *starter_state_name(void) {
     }
 }
 
+static uint16_t starter_state_color(void) {
+    switch (starter_state) {
+        case STARTER_RISING: return TFT_YELLOW_GREEN;
+        case STARTER_PEAKED: return TFT_GREEN;
+        case STARTER_COLLAPSING: return TFT_RED;
+        case STARTER_STARVING: return TFT_DEEP_RED;
+        default: return TFT_YELLOW;
+    }
+}
+
 static void starter_reset(void) {
     starter_state = STARTER_FED;
     rise_percent_valid = false;
     peak_rise_tenths_percent = 0;
     decline_samples = 0U;
+    peak_candidate_valid = false;
     state_has_sample = false;
     has_collapsed = false;
 }
@@ -546,6 +572,9 @@ static void starter_measurement(uint32_t distance, uint32_t now) {
         (int32_t)baseline_distance_tenths_cm;
     if (!baseline_valid || initial_height <= 0 ||
         distance > SENSOR_TO_JAR_BOTTOM_TENTHS_CM) {
+        decline_samples = 0U;
+        peak_candidate_valid = false;
+        state_has_sample = false;
         return;
     }
     const int32_t height_change =
@@ -557,12 +586,26 @@ static void starter_measurement(uint32_t distance, uint32_t now) {
     if (!state_has_sample ||
         (uint32_t)(now - last_state_sample_ms) > 2UL * DISTANCE_INTERVAL_MS) {
         decline_samples = 0U;
+        peak_candidate_valid = false;
     }
     last_state_sample_ms = now;
     state_has_sample = true;
 
+    // Confirm a higher maximum with two consecutive valid measurements.
+    // Use the lower of the pair so one high spike cannot inflate the maximum.
     if (rise_tenths_percent > peak_rise_tenths_percent) {
-        peak_rise_tenths_percent = rise_tenths_percent;
+        if (peak_candidate_valid) {
+            const int32_t confirmed =
+                rise_tenths_percent < peak_candidate_tenths_percent
+                    ? rise_tenths_percent : peak_candidate_tenths_percent;
+            if (confirmed > peak_rise_tenths_percent) {
+                peak_rise_tenths_percent = confirmed;
+            }
+        }
+        peak_candidate_tenths_percent = rise_tenths_percent;
+        peak_candidate_valid = rise_tenths_percent > peak_rise_tenths_percent;
+    } else {
+        peak_candidate_valid = false;
     }
     const bool below_peak =
         peak_rise_tenths_percent >= RISING_THRESHOLD_TENTHS_PERCENT &&
@@ -585,7 +628,7 @@ static void starter_measurement(uint32_t distance, uint32_t now) {
             peak_rise_tenths_percent >= PEAK_MIN_TENTHS_PERCENT &&
             rise_tenths_percent <= STARVING_RETURN_TENTHS_PERCENT
                 ? STARTER_STARVING : STARTER_COLLAPSING;
-    } else if (rise_tenths_percent >= PEAK_MIN_TENTHS_PERCENT) {
+    } else if (peak_rise_tenths_percent >= PEAK_MIN_TENTHS_PERCENT) {
         starter_state = STARTER_PEAKED;
     } else if (rise_tenths_percent >= RISING_THRESHOLD_TENTHS_PERCENT) {
         starter_state = STARTER_RISING;
@@ -623,7 +666,7 @@ static void display_update(uint32_t now) {
     }
     tft_line(91U, "ESTIMATED STATE", TFT_WHITE);
     if (display_distance_valid && rise_percent_valid) {
-        tft_line(105U, starter_state_name(), TFT_GREEN);
+        tft_line(105U, starter_state_name(), starter_state_color());
     } else {
         tft_line(105U, "UNKNOWN", TFT_WHITE);
     }
@@ -658,29 +701,36 @@ static void display_reset_after_feeding(void) {
     display_rate_valid = false;
     starter_reset();
     tft_clear();
-    tft_line(65U, "NEW BASELINE...", TFT_GREEN);
+    tft_line(71U, "NEW BASELINE...", TFT_GREEN);
 }
 
-static void take_and_print_sample(uint32_t elapsed_ms, bool sample_distance) {
+static void take_and_print_sample(uint32_t elapsed_ms, bool sample_distance,
+                                  bool sample_temperature) {
 
     uint32_t distance_tenths_cm = 0;
     const bool distance_valid =
-        sample_distance && read_average_distance(&distance_tenths_cm);
+        sample_distance && read_median_distance(&distance_tenths_cm);
 
     if (distance_valid && !baseline_valid) {
         baseline_distance_tenths_cm = distance_tenths_cm;
         baseline_valid = true;
     }
 
-    int32_t temperature_centi_c = 0;
-    const bool temperature_valid =
-        read_temperature_centi_c(&temperature_centi_c);
-
-    display_temperature_valid = temperature_valid;
-    display_temperature_centi_c = temperature_centi_c;
+    int32_t temperature_centi_c = display_temperature_centi_c;
+    bool temperature_valid = display_temperature_valid;
+    if (sample_temperature) {
+        temperature_valid = read_temperature_centi_c(&temperature_centi_c);
+        display_temperature_valid = temperature_valid;
+        display_temperature_centi_c = temperature_centi_c;
+    }
     if (sample_distance) {
         display_distance_valid = distance_valid;
         display_rate_valid = false;
+        if (!distance_valid) {
+            decline_samples = 0U;
+            peak_candidate_valid = false;
+            state_has_sample = false;
+        }
         if (distance_valid) {
             display_distance_tenths_cm = distance_tenths_cm;
             display_distance_ms = elapsed_ms;
@@ -789,8 +839,8 @@ int main(void) {
     DDRD &= (uint8_t)~(1U << PD3);
     PORTD &= (uint8_t)~(1U << PD2);
 
-    DDRD &= (uint8_t)~_BV(PD7);
-    PORTD |= _BV(PC5);  // Internal pull-up, pressed = LOW.
+    DDRC &= (uint8_t)~_BV(PC5);
+    PORTC |= _BV(PC5);  // Internal pull-up, pressed = LOW.
 
     heater_init();
     uart_init();
@@ -809,7 +859,7 @@ int main(void) {
     heater_update(HEATER_INTERVAL_MS / 1000.0f);
     feeding_started_ms = last_temperature_ms;
     starter_reset();
-    take_and_print_sample(last_temperature_ms, true);
+    take_and_print_sample(last_temperature_ms, true, true);
     display_update(millis_now());
     uint32_t last_display_ms = millis_now();
 
@@ -825,9 +875,9 @@ int main(void) {
             baseline_valid = false;
             have_previous_distance = false;
             display_reset_after_feeding();
-            // Capture the new baseline immediately with the existing three-ping average.
+            // Capture the new baseline immediately with the three-ping median.
             // If capture fails, the next valid scheduled reading establishes it.
-            take_and_print_sample(feeding_started_ms, true);
+            take_and_print_sample(feeding_started_ms, true, true);
             last_distance_ms = feeding_started_ms;
         }
 
@@ -836,10 +886,6 @@ int main(void) {
         if (heater_elapsed_ms >= HEATER_INTERVAL_MS) {
             last_heater_ms = now;
             heater_update(heater_elapsed_ms / 1000.0f);
-        }
-        if ((uint32_t)(now - last_display_ms) >= 1000UL || feeding_requested) {
-            last_display_ms = now;
-            display_update(now);
         }
         const bool sample_temperature =
             (uint32_t)(now - last_temperature_ms) >= TEMPERATURE_INTERVAL_MS;
@@ -852,7 +898,12 @@ int main(void) {
             if (sample_distance) {
                 last_distance_ms += DISTANCE_INTERVAL_MS;
             }
-            take_and_print_sample(now, sample_distance);
+            take_and_print_sample(now, sample_distance, sample_temperature);
+        }
+        const uint32_t display_now = millis_now();
+        if ((uint32_t)(display_now - last_display_ms) >= DISPLAY_INTERVAL_MS || feeding_requested) {
+            last_display_ms = display_now;
+            display_update(display_now);
         }
     }
 }
