@@ -106,15 +106,15 @@ Firmware - Integrate sensor readings and start implementing fermentation trackin
 ## Sprint Review #2
 
 ### Last week's progress
-Hardware- added reset button for weighing, heating element, tested accuracies (ADD IN HOW VALIDATED)
+Hardware- added reset button for weighing, heating element, tested accuracies 
 
-Firmware- Added PID 
+Firmware- Added PID, validated sensors, output (see validation.md)
 
 ### Current state of project
 Have all of the functionality done, need to actually put everything in the proper setting
 
 ### Next week's plan
-Actaully test with the sourdough starter, figure out how to put things with the jar
+Actaully test with the sourdough starter, update our label threshold based on the real readings, figure out how to put things with the jar and update box as needed to fit everything, validate PID control
 
 ## MVP Demo
 
