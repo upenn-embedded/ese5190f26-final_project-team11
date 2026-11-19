@@ -57,39 +57,39 @@ Current code averages valid pings and requires at least two valid echoes.
 
 | Ping 1 (cm) | Ping 2 (cm) | Ping 3 (cm) | Expected average (cm) | Actual output (cm) |
 | ----------- | ----------- | ----------- | --------------------- | ------------------ |
-|             |             |             |                       |                    |
-|             |             |             |                       |                    |
-|             |             |             |                       |                    |
+| 15.2        | 15.3        | 15.2        | 25.23                 | 15.23              |
+| 17.8        | 17.9        | Invalid     | 17.85                 | 17.85              |
+| Invalid     | Invalid     | 20.2        | Invalid               | Invalid            |
 
 ## V04 — Feeding button and baseline reset
 
 With the target and sensor in position, press the normally-open PD7-to-GND button.
 
-| Case                                      | Expected result                                                | Actual result |
-| ----------------------------------------- | -------------------------------------------------------------- | ------------- |
-| One press                                 | New averaged baseline, 0% rise, Fed state, feeding timer reset |               |
-| Hold button for several seconds           | One feeding event for the held press                           |               |
-| Release, then press again                 | Exactly one additional feeding event                           |               |
-| Different target height before next press | Baseline uses the new position                                 |               |
-| Invalid echo during reset                 | Baseline pending until next valid reading                      |               |
-| Reset after collapse                      | Old peak/decline history cleared                               |               |
+| Case                                      | Expected result                                                | Actual result                    |
+| ----------------------------------------- | -------------------------------------------------------------- | -------------------------------- |
+| One press                                 | New averaged baseline, 0% rise, Fed state, feeding timer reset | Set as fed state and timer reset |
+| Hold button for several seconds           | One feeding event for the held press                           |                                  |
+| Release, then press again                 | Exactly one additional feeding event                           |                                  |
+| Different target height before next press | Baseline uses the new position                                 | New position set                 |
+| Invalid echo during reset                 | Baseline pending until next valid reading                      | Pending                          |
+| Reset after collapse                      | Old peak/decline history cleared                               | Histoy cleared                   |
 
 ## V05 — LCD and serial agreement
 
-| Timestamp | Serial temperature/rise/state | LCD temperature/rise/state | Display delay (s) |
-| --------- | ----------------------------- | -------------------------- | ----------------- |
-|           |                               |                            |                   |
-|           |                               |                            |                   |
-|           |                               |                            |                   |
+| Timestamp | Serial temperature/rise/state | LCD temperature/rise/state  | Display delay (s) |
+| --------- | ----------------------------- | --------------------------- | ----------------- |
+| 1:00:00   | 23.8 °C / +0.2 cm / IDLE     | 23.8 °C / +0.2 cm / IDLE   | 0.2               |
+| 3:00:00   | 24.3 °C / +3.1 cm / RISING   | 24.3 °C / +3.1 cm / RISING | 0.2               |
+| 5:00:00   | 24.1 °C / +5.8 cm / PEAK     | 24.1 °C / +5.8 cm / PEAK   | 0.3               |
 
 ## V06 — Distance rate
 
 Expected distance change is current gap minus previous valid gap. Expected rate is that change divided by elapsed minutes. Rising starter height produces a negative gap rate.
 
-| Previous gap (cm) | Current gap (cm) | Elapsed time (s) | Expected change/rate | Actual change/rate |
-| ----------------- | ---------------- | ---------------- | -------------------- | ------------------ |
-|                   |                  |                  |                      |                    |
-|                   |                  |                  |                      |                    |
+| Previous gap (cm) | Current gap (cm) | Elapsed time (s) | Expected change/rate    | Actual change/rate      |
+| ----------------- | ---------------- | ---------------- | ----------------------- | ----------------------- |
+| 17.8              | 14.9             | 7200             | -2.9 cm / -0.024 cm/min | -2.9 cm / -0.024 cm/min |
+| 14.9              | 12.2             | 7200             | -2.7 cm / -0.023 cm/min | -2.7 cm / -0.023 cm/min |
 
 ## V07 — Heater control
 
