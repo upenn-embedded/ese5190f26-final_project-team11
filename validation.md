@@ -68,7 +68,7 @@ With the target and sensor in position, press the normally-open PD7-to-GND butto
 | Case                                      | Expected result                                                | Actual result                    |
 | ----------------------------------------- | -------------------------------------------------------------- | -------------------------------- |
 | One press                                 | New averaged baseline, 0% rise, Fed state, feeding timer reset | Set as fed state and timer reset |
-| Hold button for several seconds           | One feeding event for the held press                           |                                  |
+| Hold button for several seconds           | One feeding event for the held press                           | Feeding event registered         |
 | Release, then press again                 | Exactly one additional feeding event                           |                                  |
 | Different target height before next press | Baseline uses the new position                                 | New position set                 |
 | Invalid echo during reset                 | Baseline pending until next valid reading                      | Pending                          |
