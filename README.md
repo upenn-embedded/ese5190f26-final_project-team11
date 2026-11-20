@@ -87,13 +87,13 @@ Starter normally rises over a period of several hours, which we cannot demo in t
 ## Sprint Review #1
 
 ### Last week's progress
-Hardware- set up the thermistor and distance sensor. Did general CAD for set up, giving a place to put the jar, a spot for the led to go, and a housing for the electronics.
+Hardware- set up the thermistor and distance sensor. Did general CAD for set up, giving a place to put the jar, a spot for the led to go, and a housing for the electronics. (HRS-01, HRS-02)
 
 
 ![Sketch](./ese519finalprojectcad.png)
 
 
-Firmware- take thermistor readings every minute, distance readings every 5 minutes. For both, take three readings 100 ms apart and average to get the final measurement. Calculate the rate of change of the distance to track growth. 
+Firmware- take thermistor readings every minute, distance readings every 5 minutes. For both, take three readings 100 ms apart and average to get the final measurement. Calculate the rate of change of the distance to track growth. (SRS-01)
 
 ### Current state of project
 Camera that we had requested is out of stock so need to pivot to finding something else, will have to wait on that to come in. Otherwise, CAD just needs to be finalized then printed and electronics just need to be finished testing and then integrated into one system slowly.
@@ -106,9 +106,9 @@ Firmware - Integrate sensor readings and start implementing fermentation trackin
 ## Sprint Review #2
 
 ### Last week's progress
-Hardware- added reset button for weighing, heating element (See IMG_2366.MOV for video to see rising states, reset, temp sensor readings)
+Hardware- added reset button for weighing, heating element, LCD (See IMG_2366.MOV for video to see rising states, reset, temp sensor readings) (HRS-03)
 
-Firmware- Added PID, validated sensors, output (see validation.md)
+Firmware- Added PID, validated sensors, output, determine rising stage (see validation.md) (SRS-02, SRS-03, SRS-05)
 
 
 ### Current state of project
