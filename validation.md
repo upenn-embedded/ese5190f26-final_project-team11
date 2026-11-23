@@ -95,16 +95,16 @@ Expected distance change is current gap minus previous valid gap. Expected rate 
 
 | Test                               | Expected behavior                                 | Measured result |
 | ---------------------------------- | ------------------------------------------------- | --------------- |
-| Heater disabled                    | PD5 remains LOW, 0% duty                          |  0% Duty Cycle               |
-| Temperature below target           | Positive duty, no more than configured cap        |  Positive duty               |
-| Setpoint response                  | Settles within chosen tolerance                   |  settles             |
-| Temperature at/above 30 °C cutoff | Duty goes to zero and stays off until board reset |   0% Duty cycle              |
+| Heater disabled                    | PD5 remains LOW, 0% duty                          | 0% Duty Cycle   |
+| Temperature below target           | Positive duty, no more than configured cap        | Positive duty   |
+| Setpoint response                  | Settles within chosen tolerance                   | settles         |
+| Temperature at/above 30 °C cutoff | Duty goes to zero and stays off until board reset | 0% Duty cycle   |
 
 | Setpoint (°C) | Starting temperature (°C) | Max temperature (°C) | Overshoot (°C) | Settling time | Steady error (°C) |
 | -------------- | -------------------------- | --------------------- | --------------- | ------------- | ------------------ |
-|                |                            |                       |                 |               |                    |
-|                |                            |                       |                 |               |                    |
-|                |                            |                       |                 |               |                    |
+| 25             | 21                         | 26.1                  | 1.1             | 3 min 3 sec   | -0.2               |
+| 30             | 21                         | 31.8                  | 1.8             | 5 min 45 sec  | +0.3               |
+| 35             | 21                         | 36.1                  | 1.1             | 9 min 17 sec  | +0.4               |
 
 ## V8 — Real starter validation
 
