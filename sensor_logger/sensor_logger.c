@@ -48,54 +48,43 @@
 #define TEMPERATURE_INTERVAL_MS 60000UL
 #define DISTANCE_INTERVAL_MS 300000UL
 #endif
-#define ECHO_TIMEOUT_TICKS 60000U
-#define DISTANCE_PING_COUNT 3U
-#define DISTANCE_PING_GAP_MS 100U
 
 #define FIXED_RESISTOR_OHMS 10000.0f
 #define THERMISTOR_NOMINAL_OHMS 10000.0f
 #define THERMISTOR_NOMINAL_TEMP_K 298.15f
 #define THERMISTOR_BETA 3950.0f
 
-// Connect a normally-open feeding button between PC5 and GND.
+// Connect a normally-open feeding button between PD3 and GND.
 #define FEED_BUTTON_DEBOUNCE_MS 30U
+#define FEED_BUTTON_LONG_PRESS_MS 2000U
+#define FEED_BUTTON_SHORT_EVENT 1U
+#define FEED_BUTTON_LONG_EVENT 2U
 
-// PC4 -> series resistor -> LED anode; LED cathode -> GND.
-// PC3 -> series resistor -> small passive piezo; other terminal -> GND.
+// PD2 -> series resistor -> LED anode; LED cathode -> GND.
+// PC3 is an active-high on/off buzzer signal.
+// A passive piezo may only click on transitions with this steady-voltage mode.
+// Use a suitable low-current active buzzer or a transistor driver for sound.
 #define FEED_ALERT_DURATION_MS 2000U
 #define FEED_ALERT_REPEAT_MS 180000UL
 
 static volatile uint16_t buzzer_remaining_ms;
 
 static void indicators_init(void) {
-    PORTC &= (uint8_t)~(_BV(PC4) | _BV(PC3));
-    DDRC |= _BV(PC4) | _BV(PC3);
-    // Timer2 CTC, 16 MHz / 8 / 250 = 8 kHz software-output tick.
-    // Compare outputs stay disconnected so SPI MOSI on PB3 is unaffected.
-    TCCR2A = _BV(WGM21);
-    OCR2A = 249U;
-    TCNT2 = 0U;
-    TIFR2 = _BV(OCF2A);
-    TIMSK2 = _BV(OCIE2A);
-    TCCR2B = _BV(CS21);
-}
-
-ISR(TIMER2_COMPA_vect) {
-    static uint8_t tone_phase;
-
-    // Passive piezo: 2 kHz, 25% duty. Volume also depends on hardware.
-    if (buzzer_remaining_ms != 0U && tone_phase == 0U) {
-        PORTC |= _BV(PC3);
-    } else {
-        PORTC &= (uint8_t)~_BV(PC3);
-    }
-    tone_phase = (tone_phase + 1U) & 3U;
+    // Active-high on/off outputs. A sustained tone requires an active buzzer.
+    PORTD &= (uint8_t)~_BV(PD2);
+    DDRD |= _BV(PD2);
+    PORTC &= (uint8_t)~_BV(PC3);
+    DDRC |= _BV(PC3);
 }
 
 static volatile uint32_t system_millis;
-static volatile bool feed_button_event;
+static volatile uint8_t feed_button_events;
 static uint8_t feed_button_count;
 static bool feed_button_pressed;
+static uint16_t feed_button_hold_ms;
+static bool feed_button_long_sent;
+static bool feeding_in_progress;
+static bool heater_restart_pending;
 static bool baseline_valid;
 static uint32_t baseline_distance_tenths_cm;
 static uint32_t feeding_started_ms;
@@ -111,16 +100,34 @@ ISR(TIMER0_COMPA_vect) {
     if (buzzer_remaining_ms != 0U) {
         --buzzer_remaining_ms;
     }
-    const bool pressed = (PINC & _BV(PC5)) == 0U;
+    const bool pressed = (PIND & _BV(PD3)) == 0U;
     if (pressed == feed_button_pressed) {
         feed_button_count = 0U;
     } else if (++feed_button_count >= FEED_BUTTON_DEBOUNCE_MS) {
         feed_button_count = 0U;
         feed_button_pressed = pressed;
         if (pressed) {
-            feed_button_event = true;
-            buzzer_remaining_ms = 0U;  // Silence as soon as the press is debounced.
+            feed_button_hold_ms = 0U;
+            feed_button_long_sent = false;
+            buzzer_remaining_ms = 0U;
+        } else if (!feed_button_long_sent) {
+            // Classify short presses only on release, so a long hold does
+            // not also trigger the short-press action.
+            feed_button_events |= FEED_BUTTON_SHORT_EVENT;
         }
+    }
+    if (feed_button_pressed && pressed && !feed_button_long_sent) {
+        if (++feed_button_hold_ms >= FEED_BUTTON_LONG_PRESS_MS) {
+            feed_button_long_sent = true;
+            feed_button_events |= FEED_BUTTON_LONG_EVENT;
+            buzzer_remaining_ms = 0U;
+        }
+    }
+    // Steady HIGH during the alert, LOW otherwise. No tone generation.
+    if (buzzer_remaining_ms != 0U) {
+        PORTC |= _BV(PC3);
+    } else {
+        PORTC &= (uint8_t)~_BV(PC3);
     }
 }
 
@@ -140,9 +147,6 @@ static void timer_init(void) {
     TCCR0B = _BV(WGM02) | _BV(CS01) | _BV(CS00);
     TIMSK0 = (1U << OCIE0A);
 
-    // Timer1 runs at 2 MHz (0.5 us per tick) to measure the ECHO pulse.
-    TCCR1A = 0;
-    TCCR1B = (1U << CS11);
 }
 
 static void uart_init(void) {
@@ -254,9 +258,9 @@ static void heater_set_pwm(uint8_t pwm) {
     heater_pwm = pwm;
     // Full-brightness status LED whenever heater output is requested.
     if (pwm != 0U) {
-        PORTC |= _BV(PC4);
+        PORTD |= _BV(PD2);
     } else {
-        PORTC &= (uint8_t)~_BV(PC4);
+        PORTD &= (uint8_t)~_BV(PD2);
     }
 }
 
@@ -270,6 +274,13 @@ static void heater_update(float dt_seconds) {
     static float filtered_slope;
     static bool have_previous;
     int32_t temperature_centi_c;
+
+    if (heater_restart_pending) {
+        integral = 0.0f;
+        filtered_slope = 0.0f;
+        have_previous = false;
+        heater_restart_pending = false;
+    }
 
     // A disconnected, shorted, implausibly cold, or overheated sensor
     // disables the driver until reset.
@@ -304,67 +315,8 @@ static void heater_update(float dt_seconds) {
     heater_set_pwm((uint8_t)(duty * 255.0f + 0.5f));
 }
 
-static bool read_distance_tenths_cm(uint32_t *distance_tenths_cm) {
-    // Trigger pulse: at least 10 us HIGH.
-    PORTD &= (uint8_t)~(1U << PD2);
-    _delay_us(2);
-    PORTD |= (1U << PD2);
-    _delay_us(10);
-    PORTD &= (uint8_t)~(1U << PD2);
-
-    // Wait for ECHO to rise, timing out after 30 ms.
-    TCNT1 = 0;
-    while ((PIND & (1U << PD3)) == 0U) {
-        if (TCNT1 >= ECHO_TIMEOUT_TICKS) {
-            return false;
-        }
-    }
-
-    // Measure the full HIGH pulse. At 2 MHz, one timer tick is 0.5 us.
-    TCNT1 = 0;
-    while ((PIND & (1U << PD3)) != 0U) {
-        if (TCNT1 >= ECHO_TIMEOUT_TICKS) {
-            return false;
-        }
-    }
-
-    const uint16_t pulse_ticks = TCNT1;
-    // Distance (cm) ~= pulse width (us) / 58; return tenths of a cm.
-    *distance_tenths_cm =
-        ((uint32_t)pulse_ticks * 5U + 29U) / 58U;
-    return true;
-}
-
-static bool read_median_distance(uint32_t *distance_tenths_cm) {
-    uint32_t sum = 0U;
-    uint32_t minimum = UINT32_MAX;
-    uint32_t maximum = 0U;
-    uint8_t valid_pings = 0U;
-
-    for (uint8_t ping = 0; ping < DISTANCE_PING_COUNT; ++ping) {
-        if (ping > 0U) {
-            _delay_ms(DISTANCE_PING_GAP_MS);
-        }
-        uint32_t distance;
-        if (read_distance_tenths_cm(&distance)) {
-            sum += distance;
-            if (distance < minimum) {
-                minimum = distance;
-            }
-            if (distance > maximum) {
-                maximum = distance;
-            }
-            ++valid_pings;
-        }
-    }
-
-    // A median of three needs three valid echoes. Reject incomplete batches.
-    if (valid_pings != 3U) {
-        return false;
-    }
-    *distance_tenths_cm = sum - minimum - maximum;
-    return true;
-}
+// Original TWI0/VL53L4CD logic, plus attributed vendor register data.
+#include "vl53l4cd_baremetal.h"
 
 // Original register-level SPI0 and ST7735R implementation.
 // Protocol reference: https://www.adafruit.com/datasheets/ST7735R_V0.2.pdf
@@ -548,11 +500,98 @@ static bool display_rate_valid;
 static int32_t display_rate_centi_cm_per_min;
 
 // Percentage rise is change in starter HEIGHT / height at feeding.
-// An ultrasonic gap alone cannot supply the denominator.
+// The sensor-to-surface gap alone cannot supply the denominator.
 #ifndef SENSOR_TO_JAR_BOTTOM_CENTI_CM
-#define SENSOR_TO_JAR_BOTTOM_CENTI_CM 1775UL  // 17.75 cm from sensor face to inside bottom.
+#define SENSOR_TO_JAR_BOTTOM_CENTI_CM 1850UL  // 18.5 cm from sensor face to inside bottom.
 // Recheck this distance if the sensor mount or jar changes.
 #endif
+// Distances below use Q8 millimeters (256 units per mm), retaining sub-mm
+// resolution while smoothing. The sensor itself reports whole millimeters.
+#define BASELINE_SAMPLE_COUNT 5U
+#define DISTANCE_HISTORY_COUNT 3U
+#define DISTANCE_FILTER_TAU_MS 2000UL
+#define RISE_DEADBAND_TENTHS_PERCENT 10L
+
+static uint16_t baseline_samples_mm[BASELINE_SAMPLE_COUNT];
+static uint8_t baseline_sample_count;
+static uint16_t distance_history_mm[DISTANCE_HISTORY_COUNT];
+static uint8_t distance_history_count;
+static uint8_t distance_history_next;
+static int32_t baseline_distance_q8_mm;
+static int32_t filtered_distance_q8_mm;
+static uint32_t distance_filter_last_ms;
+
+// Local insertion sort supports the small three- and five-sample windows.
+static uint16_t distance_window_median(const uint16_t *samples, uint8_t count) {
+    uint16_t sorted[BASELINE_SAMPLE_COUNT];
+    for (uint8_t index = 0U; index < count; ++index) {
+        const uint16_t value = samples[index];
+        uint8_t position = index;
+        while (position > 0U && sorted[position - 1U] > value) {
+            sorted[position] = sorted[position - 1U];
+            --position;
+        }
+        sorted[position] = value;
+    }
+    return sorted[count / 2U];
+}
+
+static void distance_filter_reset(void) {
+    baseline_sample_count = 0U;
+    distance_history_count = 0U;
+    distance_history_next = 0U;
+    baseline_distance_q8_mm = 0;
+    filtered_distance_q8_mm = 0;
+}
+
+static void distance_filter_invalid(void) {
+    distance_history_count = 0U;
+    distance_history_next = 0U;
+    if (!baseline_valid) {
+        baseline_sample_count = 0U;
+    }
+}
+
+static void distance_filter_update(uint32_t distance_mm, uint32_t now) {
+    if (distance_mm * 10UL > SENSOR_TO_JAR_BOTTOM_CENTI_CM ||
+        (!baseline_valid && distance_mm * 10UL == SENSOR_TO_JAR_BOTTOM_CENTI_CM)) {
+        distance_filter_invalid();
+        return;
+    }
+    if (!baseline_valid) {
+        baseline_samples_mm[baseline_sample_count++] = (uint16_t)distance_mm;
+        if (baseline_sample_count < BASELINE_SAMPLE_COUNT) {
+            return;
+        }
+        const uint16_t baseline_mm =
+            distance_window_median(baseline_samples_mm, BASELINE_SAMPLE_COUNT);
+        baseline_distance_tenths_cm = baseline_mm;
+        baseline_distance_q8_mm = (int32_t)baseline_mm * 256L;
+        baseline_valid = true;
+        filtered_distance_q8_mm = baseline_distance_q8_mm;
+        distance_filter_last_ms = now;
+        return;
+    }
+
+    // Temporal median rejects an isolated bad batch in addition to the
+    // existing median of three independent sensor frames in each batch.
+    distance_history_mm[distance_history_next] = (uint16_t)distance_mm;
+    distance_history_next = (distance_history_next + 1U) % DISTANCE_HISTORY_COUNT;
+    if (distance_history_count < DISTANCE_HISTORY_COUNT) {
+        ++distance_history_count;
+    }
+    const int32_t target_q8 = (int32_t)distance_window_median(
+        distance_history_mm, distance_history_count) * 256L;
+    const uint32_t dt_ms = now - distance_filter_last_ms;
+    distance_filter_last_ms = now;
+    // Time-aware low-pass: alpha=dt/(tau+dt). Normal five-minute operation
+    // therefore does not inherit the many-sample lag of a fixed-alpha filter.
+    const int64_t correction =
+        (int64_t)(target_q8 - filtered_distance_q8_mm) * dt_ms;
+    filtered_distance_q8_mm +=
+        (int32_t)(correction / ((int64_t)DISTANCE_FILTER_TAU_MS + dt_ms));
+}
+
 #define RISING_THRESHOLD_TENTHS_PERCENT 100L
 #define PEAK_MIN_TENTHS_PERCENT 900L  // 90% rise is approximately doubled.
 #define COLLAPSE_DROP_TENTHS_PERCENT 50L  // 5 percentage points below maximum.
@@ -604,6 +643,7 @@ static void feed_alert_reset(void) {
     feed_alert_latched = false;
     ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
         buzzer_remaining_ms = 0U;
+        PORTC &= (uint8_t)~_BV(PC3);
     }
 }
 
@@ -626,6 +666,7 @@ static void feed_alert_update(uint32_t now) {
 
 static void starter_reset(void) {
     feed_alert_reset();
+    distance_filter_reset();
     starter_state = STARTER_FED;
     rise_percent_valid = false;
     peak_rise_tenths_percent = 0;
@@ -636,21 +677,29 @@ static void starter_reset(void) {
 }
 
 static void starter_measurement(uint32_t distance, uint32_t now) {
+    const bool had_valid_rise = rise_percent_valid;
     rise_percent_valid = false;
-    const int32_t initial_height_centi_cm =
-        (int32_t)SENSOR_TO_JAR_BOTTOM_CENTI_CM -
-        (int32_t)baseline_distance_tenths_cm * 10L;
-    if (!baseline_valid || initial_height_centi_cm <= 0 ||
+    const int32_t jar_depth_q8_mm =
+        (int32_t)((SENSOR_TO_JAR_BOTTOM_CENTI_CM * 256UL + 5U) / 10UL);
+    const int32_t initial_height_q8_mm = jar_depth_q8_mm - baseline_distance_q8_mm;
+    if (!baseline_valid || initial_height_q8_mm <= 0 ||
         distance * 10UL > SENSOR_TO_JAR_BOTTOM_CENTI_CM) {
         decline_samples = 0U;
         peak_candidate_valid = false;
         state_has_sample = false;
         return;
     }
-    const int32_t height_change_centi_cm =
-        ((int32_t)baseline_distance_tenths_cm - (int32_t)distance) * 10L;
-    rise_tenths_percent =
-        (int32_t)(((int64_t)height_change_centi_cm * 1000L) / initial_height_centi_cm);
+    const int32_t height_change_q8_mm =
+        baseline_distance_q8_mm - filtered_distance_q8_mm;
+    const int32_t calculated_rise =
+        (int32_t)(((int64_t)height_change_q8_mm * 1000L) / initial_height_q8_mm);
+    const int32_t change = calculated_rise - rise_tenths_percent;
+    // Hold changes below one percentage point, comparing to the last reported
+    // value so genuine gradual growth accumulates and is eventually shown.
+    if (!had_valid_rise || change >= RISE_DEADBAND_TENTHS_PERCENT ||
+        change <= -RISE_DEADBAND_TENTHS_PERCENT) {
+        rise_tenths_percent = calculated_rise;
+    }
     rise_percent_valid = true;
 
     // Require confirmation from fresh readings after a measurement outage.
@@ -732,6 +781,9 @@ static void display_update(uint32_t now) {
     tft_line(57U, "RISE SINCE FED", TFT_WHITE);
     if (display_distance_valid && rise_percent_valid) {
         display_fixed_line(71U, "", rise_tenths_percent, 1U, " %");
+    } else if (!baseline_valid) {
+        snprintf(text, sizeof(text), "BASELINE %u/5", (unsigned int)baseline_sample_count);
+        tft_line(71U, text, TFT_WHITE);
     } else {
         tft_line(71U, "RISE NA", TFT_WHITE);
     }
@@ -773,6 +825,12 @@ static void display_update(uint32_t now) {
     }
 }
 
+static void display_feeding_in_progress(void) {
+    tft_clear();
+    tft_line(65U, "FEEDING", TFT_YELLOW);
+    tft_line(85U, "IN PROGRESS", TFT_YELLOW);
+}
+
 static void display_reset_after_feeding(void) {
     display_distance_valid = false;
     display_rate_valid = false;
@@ -788,9 +846,10 @@ static void take_and_print_sample(uint32_t elapsed_ms, bool sample_distance,
     const bool distance_valid =
         sample_distance && read_median_distance(&distance_tenths_cm);
 
-    if (distance_valid && !baseline_valid) {
-        baseline_distance_tenths_cm = distance_tenths_cm;
-        baseline_valid = true;
+    if (distance_valid) {
+        distance_filter_update(distance_tenths_cm, elapsed_ms);
+    } else if (sample_distance) {
+        distance_filter_invalid();
     }
 
     int32_t temperature_centi_c = display_temperature_centi_c;
@@ -905,21 +964,22 @@ static void lcd_test_run(void) {
 }
 
 int main(void) {
-    PORTC &= (uint8_t)~(_BV(PC4) | _BV(PC3));
-    DDRC |= _BV(PC4) | _BV(PC3);
+    PORTD &= (uint8_t)~_BV(PD2);
+    DDRD |= _BV(PD2);
+    PORTC &= (uint8_t)~_BV(PC3);
+    DDRC |= _BV(PC3);
     heater_init();
     heater_set_pwm(0U);
     if (LCD_TEST_ONLY) {
         lcd_test_run();
     }
 
-    // PD2 output for TRIG; PD3 input for ECHO.
-    DDRD |= (1U << PD2);
-    DDRD &= (uint8_t)~(1U << PD3);
-    PORTD &= (uint8_t)~(1U << PD2);
-
-    DDRC &= (uint8_t)~_BV(PC5);
-    PORTC |= _BV(PC5);  // Internal pull-up, pressed = LOW.
+    // PD3 feeding button uses the internal pull-up.
+    DDRD &= (uint8_t)~_BV(PD3);
+    PORTD |= _BV(PD3);
+    // PC4/PC5 are reserved for I2C with external, voltage-appropriate pull-ups.
+    PORTC &= (uint8_t)~(_BV(PC4) | _BV(PC5));
+    DDRC &= (uint8_t)~(_BV(PC4) | _BV(PC5));
 
     heater_init();
     uart_init();
@@ -929,7 +989,7 @@ int main(void) {
     sei();
     tft_init();
 
-    uart_print("US-100 trigger/echo mode; jumper removed\r\n");
+    uart_print("VL53L4CD I2C: SDA PC4, SCL PC5; LED PD2; button PD3\r\n");
     uart_print("elapsed_ms,distance_cm,temperature_c,distance_change_cm,distance_rate_cm_per_min,"
                "heater_duty_pct,heater_fault,baseline_distance_cm,rise_cm,since_feeding_ms,feeding_count,rise_percent,starter_state\r\n");
 
@@ -944,21 +1004,43 @@ int main(void) {
     uint32_t last_display_ms = millis_now();
 
     for (;;) {
-        bool feeding_requested;
+        uint8_t button_events;
         ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-            feeding_requested = feed_button_event;
-            feed_button_event = false;
+            button_events = feed_button_events;
+            feed_button_events = 0U;
         }
+        const bool feeding_requested =
+            (button_events & FEED_BUTTON_LONG_EVENT) != 0U;
         if (feeding_requested) {
+            feeding_in_progress = false;
             feeding_started_ms = millis_now();
             ++feeding_count;
             baseline_valid = false;
             have_previous_distance = false;
+            heater_set_pwm(0U);
+            heater_restart_pending = true;
             display_reset_after_feeding();
-            // Capture the new baseline immediately with the three-ping median.
-            // If capture fails, the next valid scheduled reading establishes it.
+            // Hold after replacing the jar. Five valid scheduled batches
+            // establish a robust new baseline before rise/state are displayed.
             take_and_print_sample(feeding_started_ms, true, true);
-            last_distance_ms = feeding_started_ms;
+            const uint32_t resumed_ms = millis_now();
+            last_distance_ms = resumed_ms;
+            last_temperature_ms = resumed_ms;
+            last_heater_ms = resumed_ms;
+            heater_update(HEATER_INTERVAL_MS / 1000.0f);
+        } else if ((button_events & FEED_BUTTON_SHORT_EVENT) != 0U) {
+            feeding_in_progress = true;
+            feed_alert_reset();
+            heater_set_pwm(0U);
+            heater_restart_pending = true;
+            display_feeding_in_progress();
+            uart_print("# Feeding in progress; readings paused; heater off\r\n");
+        }
+        if (feeding_in_progress) {
+            // The timer ISR still processes the button. Sensor reads,
+            // heating, reminders and dashboard refresh wait for a long press.
+            _delay_ms(1);
+            continue;
         }
 
         const uint32_t now = millis_now();
@@ -969,14 +1051,17 @@ int main(void) {
         }
         const bool sample_temperature =
             (uint32_t)(now - last_temperature_ms) >= TEMPERATURE_INTERVAL_MS;
+        // Baseline acquisition stays quick even outside video-test mode.
+        const uint32_t distance_interval_ms =
+            baseline_valid ? DISTANCE_INTERVAL_MS : 500UL;
         const bool sample_distance =
-            (uint32_t)(now - last_distance_ms) >= DISTANCE_INTERVAL_MS;
+            (uint32_t)(now - last_distance_ms) >= distance_interval_ms;
         if (sample_temperature || sample_distance) {
             if (sample_temperature) {
                 last_temperature_ms += TEMPERATURE_INTERVAL_MS;
             }
             if (sample_distance) {
-                last_distance_ms += DISTANCE_INTERVAL_MS;
+                last_distance_ms += distance_interval_ms;
             }
             take_and_print_sample(now, sample_distance, sample_temperature);
         }

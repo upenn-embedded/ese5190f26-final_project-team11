@@ -118,6 +118,17 @@ Have all of the functionality done, need to actually put everything in the prope
 Actaully test with the sourdough starter, update our label threshold based on the real readings, figure out how to put things with the jar and update box as needed to fit everything, validate PID control
 
 ## MVP Demo
+### Last week's progress
+Hardware- laser cut the enclosure, attached everything to jar (HRS-04), added reset button for feedings (HRS-06)
+
+Firmware- Added in buzzer and LED (SRS-03), updated distance readings to clean signal, added camera and Blynk transmission (SRS-04), tested PID (SRS-05), 
+
+
+### Current state of project
+Have all of the basic functionality implemented and tested. Removing SRS-04 (machine learning) and replacing it with camera and Blynk
+
+### Next week's plan
+Finalize testing with starter, get videos for final project demo, implement the scheduling part. 
 
 ## Final Report
 
