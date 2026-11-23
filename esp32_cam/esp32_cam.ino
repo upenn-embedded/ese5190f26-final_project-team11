@@ -1,36 +1,23 @@
-// Standalone ESP32-CAM periodic JPEG snapshots, assumed AI-Thinker pin layout.
-// The camera ribbon plugs into the ESP32-CAM socket. No ATmega/S3 signal link.
-// Select "AI Thinker ESP32-CAM" in Arduino IDE, using Espressif's ESP32 core.
+// ESP32-CAM periodic JPEG snapshots, shown in the Blynk mobile app (AI-Thinker layout).
+// The ESP32 serves /latest.jpg on the local network. After each capture it tells
+// Blynk the image URL, and the Blynk Image Gallery widget (V0) loads it.
+// The phone must be on the SAME Wi-Fi network as the camera.
 //
-// Application logic is written for this project. External implementations:
-// - WiFi: Espressif/Arduino network stack and station connection management.
-// - esp_camera: sensor detection/register setup, SCCB control, XCLK, parallel
-//   DVP capture and DMA buffering. This includes external sensor driver C.
-// - WebServer: HTTP request parsing, routing and response transmission.
-// These are external libraries and must be addressed under the course rules.
-// This sketch is not a from-scratch camera or Wi-Fi driver.
+// Blynk setup:
+//   V0 = String datastream  -> Image Gallery widget (mobile app)
+//   V1 = Integer datastream (0-1) -> Button widget, Push mode ("take photo now")
 //
-// Hardware pin facts and API references:
-// https://github.com/espressif/arduino-esp32/tree/master/libraries/ESP32/examples/Camera/CameraWebServer
-// https://github.com/espressif/esp32-camera
-//
-// Operation:
-// setup camera -> connect Wi-Fi -> capture JPEG -> copy into retained buffer.
-// GET / serves a page and GET /latest.jpg serves the last successful snapshot.
-// A timer replaces the snapshot every SNAPSHOT_INTERVAL_MS. Failed captures
-// leave the previous image available. Snapshot age is shown on the page.
-// This is a local HTTP server, without authentication. Use a trusted LAN.
-// Remote Blynk access needs a separately chosen reachable image host.
-//
-// Copy wifi_config.example.h to wifi_config.h before building.
+// External libraries: WiFi, esp_camera, WebServer (Espressif), Blynk.
+// Select "AI Thinker ESP32-CAM" in Arduino IDE. Install the "Blynk" library.
 
 #include <Arduino.h>
+#include "wifi_config.h"        // must come before the Blynk include (defines BLYNK_*)
 #include <WiFi.h>
 #include <WebServer.h>
+#include <BlynkSimpleEsp32.h>
 #include <esp_camera.h>
 #include <esp_heap_caps.h>
 #include <string.h>
-#include "wifi_config.h"
 
 static WebServer server(80);
 static uint8_t *snapshot_data;
@@ -44,7 +31,6 @@ static bool wifi_was_connected;
 
 static bool camera_init() {
     camera_config_t config = {};
-    // AI-Thinker ESP32-CAM wiring. Sensor identity is detected by the driver.
     config.pin_pwdn = 32;
     config.pin_reset = -1;
     config.pin_xclk = 0;
@@ -85,9 +71,20 @@ static bool camera_init() {
     return true;
 }
 
+// Tell the Blynk app where the newest photo is. The ?v= number changes with every
+// photo, so the app treats it as a new image instead of showing a cached old one.
+static void push_url_to_blynk() {
+    if (snapshot_data == nullptr || !Blynk.connected()) {
+        return;
+    }
+    String url = "http://" + WiFi.localIP().toString() + "/latest.jpg?v=" + String(snapshot_number);
+    Blynk.setProperty(V0, "urls", url.c_str());
+    Blynk.virtualWrite(V0, 0);   // ← add: show image #0 (the first and only URL)
+    Serial.print("Sent to Blynk: ");
+    Serial.println(url);
+}
+
 static bool capture_snapshot() {
-    // With one framebuffer, discard a queued older frame before requesting
-    // the next one. Keep the retained image until its replacement is complete.
     camera_fb_t *frame = esp_camera_fb_get();
     if (frame == nullptr) {
         Serial.println("Frame capture failed; retaining previous snapshot.");
@@ -123,7 +120,6 @@ static bool capture_snapshot() {
     const size_t replacement_size = frame->len;
     esp_camera_fb_return(frame);
 
-    // HTTP and capture both run on loop(), so no handler can read freed data.
     free(snapshot_data);
     snapshot_data = replacement;
     snapshot_size = replacement_size;
@@ -132,7 +128,23 @@ static bool capture_snapshot() {
     Serial.printf("Snapshot %lu: %u bytes, uptime %lu ms\n",
                   (unsigned long)snapshot_number, (unsigned int)snapshot_size,
                   (unsigned long)snapshot_time_ms);
+
+    push_url_to_blynk();
     return true;
+}
+
+// Runs every time the board (re)connects to Blynk: show the current photo right away.
+BLYNK_CONNECTED() {
+    Serial.println("Connected to Blynk.");
+    push_url_to_blynk();
+}
+
+// V1 button in the app: take a photo now.
+BLYNK_WRITE(V1) {
+    if (param.asInt() == 1 && camera_ready) {
+        last_capture_attempt_ms = millis();   // restart the periodic timer
+        capture_snapshot();
+    }
 }
 
 static void serve_snapshot() {
@@ -160,7 +172,7 @@ static void serve_home() {
         page += snapshot_number;
         page += F(", age ");
         page += (uint32_t)(millis() - snapshot_time_ms) / 1000UL;
-        page += F(" seconds.</p><img style='max-width:100%' alt='Latest starter snapshot' src='/latest.jpg?v=");
+        page += F(" seconds.</p><img style='max-width:100%' alt='Latest snapshot' src='/latest.jpg?v=");
         page += snapshot_number;
         page += F("'>");
     }
@@ -171,7 +183,7 @@ static void serve_home() {
 void setup() {
     Serial.begin(115200);
     delay(500);
-    Serial.println("Standalone ESP32-CAM snapshots; AI-Thinker layout.");
+    Serial.println("ESP32-CAM snapshots + Blynk; AI-Thinker layout.");
 
     if (strcmp(WIFI_SSID, "YOUR_WIFI_NAME") == 0 || WIFI_SSID[0] == '\0') {
         Serial.println("Set your SSID and password in wifi_config.h, then upload again.");
@@ -185,6 +197,8 @@ void setup() {
     last_wifi_retry_ms = millis();
     Serial.println("Connecting to 2.4 GHz Wi-Fi...");
 
+    Blynk.config(BLYNK_AUTH_TOKEN);   // non-blocking; Blynk.run() connects once Wi-Fi is up
+
     server.on("/", HTTP_GET, serve_home);
     server.on("/latest.jpg", HTTP_GET, serve_snapshot);
     server.onNotFound([]() { server.send(404, "text/plain", "Not found"); });
@@ -192,7 +206,6 @@ void setup() {
 
     if (camera_ready) {
         last_capture_attempt_ms = millis();
-        // Let automatic exposure settle before the startup capture.
         delay(1000);
         capture_snapshot();
     }
@@ -210,9 +223,6 @@ void loop() {
         Serial.print("Open http://");
         Serial.print(WiFi.localIP());
         Serial.println("/ in a browser on the same network.");
-        Serial.print("JPEG URL: http://");
-        Serial.print(WiFi.localIP());
-        Serial.println("/latest.jpg");
     }
     if (!connected && wifi_was_connected) {
         Serial.println("Wi-Fi disconnected. Reconnecting...");
@@ -228,7 +238,13 @@ void loop() {
         last_capture_attempt_ms = now;
         capture_snapshot();
     }
+    if (!connected && (uint32_t)(now - last_wifi_retry_ms) >= 15000UL) {
+    last_wifi_retry_ms = now;
+    Serial.printf("WiFi status: %d\n", WiFi.status());   // ← add this
+    WiFi.reconnect();
+    }
     if (connected) {
+        Blynk.run();
         server.handleClient();
     }
     delay(2);
