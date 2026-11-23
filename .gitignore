@@ -20,3 +20,6 @@
 
 #User Specific Files
 *.atsuo
+
+# Local ESP32-CAM Wi-Fi credentials
+/esp32_cam/wifi_config.h

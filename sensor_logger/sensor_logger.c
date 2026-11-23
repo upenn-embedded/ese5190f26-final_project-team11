@@ -27,7 +27,7 @@
 // Active-high PWM control input of an external TEC driver on PD5 (OC0B).
 // LCD test and heater activation are independent.
 #define LCD_TEST_ONLY 0
-#define HEATER_ENABLED 0
+#define HEATER_ENABLED 1
 
 #define HEATER_INTERVAL_MS 1000UL
 #define HEATER_SETPOINT_C 25.0f
@@ -60,6 +60,49 @@
 // Connect a normally-open feeding button between PC5 and GND.
 #define FEED_BUTTON_DEBOUNCE_MS 30U
 
+// PC4 -> series resistor -> LED anode; LED cathode -> GND.
+// PC3 -> series resistor -> small passive piezo; other terminal -> GND.
+#define FEED_ALERT_DURATION_MS 2000U
+#define FEED_ALERT_REPEAT_MS 180000UL
+#define INDICATOR_PWM_LEVELS 64U
+
+static volatile uint8_t heater_led_levels;
+static volatile uint16_t buzzer_remaining_ms;
+
+static void indicators_init(void) {
+    PORTC &= (uint8_t)~(_BV(PC4) | _BV(PC3));
+    DDRC |= _BV(PC4) | _BV(PC3);
+    // Timer2 CTC, 16 MHz / 8 / 250 = 8 kHz software-output tick.
+    // Compare outputs stay disconnected so SPI MOSI on PB3 is unaffected.
+    TCCR2A = _BV(WGM21);
+    OCR2A = 249U;
+    TCNT2 = 0U;
+    TIFR2 = _BV(OCF2A);
+    TIMSK2 = _BV(OCIE2A);
+    TCCR2B = _BV(CS21);
+}
+
+ISR(TIMER2_COMPA_vect) {
+    static uint8_t led_phase;
+    static uint8_t tone_phase;
+
+    // PC4 software PWM, 8 kHz / 64 = 125 Hz.
+    if (led_phase < heater_led_levels) {
+        PORTC |= _BV(PC4);
+    } else {
+        PORTC &= (uint8_t)~_BV(PC4);
+    }
+    led_phase = (led_phase + 1U) & (INDICATOR_PWM_LEVELS - 1U);
+
+    // Passive piezo: 2 kHz, 25% duty. Volume also depends on hardware.
+    if (buzzer_remaining_ms != 0U && tone_phase == 0U) {
+        PORTC |= _BV(PC3);
+    } else {
+        PORTC &= (uint8_t)~_BV(PC3);
+    }
+    tone_phase = (tone_phase + 1U) & 3U;
+}
+
 static volatile uint32_t system_millis;
 static volatile bool feed_button_event;
 static uint8_t feed_button_count;
@@ -76,6 +119,9 @@ static void display_reset_after_feeding(void);
 
 ISR(TIMER0_COMPA_vect) {
     ++system_millis;
+    if (buzzer_remaining_ms != 0U) {
+        --buzzer_remaining_ms;
+    }
     const bool pressed = (PINC & _BV(PC5)) == 0U;
     if (pressed == feed_button_pressed) {
         feed_button_count = 0U;
@@ -84,6 +130,7 @@ ISR(TIMER0_COMPA_vect) {
         feed_button_pressed = pressed;
         if (pressed) {
             feed_button_event = true;
+            buzzer_remaining_ms = 0U;  // Silence as soon as the press is debounced.
         }
     }
 }
@@ -216,6 +263,9 @@ static void heater_set_pwm(uint8_t pwm) {
     TCCR0A = _BV(WGM01) | _BV(WGM00) |
              (pwm != 0U ? _BV(COM0B1) : 0U);
     heater_pwm = pwm;
+    // Track actual commanded duty, including zero on heater faults.
+    heater_led_levels =
+        (uint8_t)(((uint16_t)pwm * INDICATOR_PWM_LEVELS + 127U) / 255U);
 }
 
 static void heater_update(float dt_seconds) {
@@ -555,7 +605,35 @@ static uint16_t starter_state_color(void) {
     }
 }
 
+static bool feed_alert_latched;
+static uint32_t last_feed_alert_ms;
+
+static void feed_alert_reset(void) {
+    feed_alert_latched = false;
+    ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+        buzzer_remaining_ms = 0U;
+    }
+}
+
+static void feed_alert_update(uint32_t now) {
+    // First alert when a valid height estimate reaches STARVING.
+    // Once active, reminders persist until the feeding button resets the cycle.
+    const bool start_alert = !feed_alert_latched &&
+        display_distance_valid && rise_percent_valid &&
+        starter_state == STARTER_STARVING;
+    if (start_alert ||
+        (feed_alert_latched &&
+         (uint32_t)(now - last_feed_alert_ms) >= FEED_ALERT_REPEAT_MS)) {
+        feed_alert_latched = true;
+        last_feed_alert_ms = now;
+        ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+            buzzer_remaining_ms = FEED_ALERT_DURATION_MS;
+        }
+    }
+}
+
 static void starter_reset(void) {
+    feed_alert_reset();
     starter_state = STARTER_FED;
     rise_percent_valid = false;
     peak_rise_tenths_percent = 0;
@@ -680,7 +758,13 @@ static void display_update(uint32_t now) {
                  (unsigned long)(minutes / 60U), (unsigned long)(minutes % 60U));
     }
     tft_line(125U, text, TFT_WHITE);
-    if (SENSOR_TO_JAR_BOTTOM_TENTHS_CM == 0UL) {
+    if (heater_fault) {
+        tft_line(145U, "HEATER FAULT", TFT_RED);
+    } else if (HEATER_ENABLED) {
+        snprintf(text, sizeof(text), "HEAT %u PCT",
+                 (unsigned int)(((uint32_t)heater_pwm * 100U + 127U) / 255U));
+        tft_line(145U, text, TFT_YELLOW);
+    } else if (SENSOR_TO_JAR_BOTTOM_TENTHS_CM == 0UL) {
         tft_line(145U, "SET JAR DEPTH", TFT_RED);
     } else if (!baseline_valid) {
         tft_line(145U, "BASELINE PENDING", TFT_RED);
@@ -828,6 +912,8 @@ static void lcd_test_run(void) {
 }
 
 int main(void) {
+    PORTC &= (uint8_t)~(_BV(PC4) | _BV(PC3));
+    DDRC |= _BV(PC4) | _BV(PC3);
     heater_init();
     heater_set_pwm(0U);
     if (LCD_TEST_ONLY) {
@@ -846,6 +932,7 @@ int main(void) {
     uart_init();
     adc_init();
     timer_init();
+    indicators_init();
     sei();
     tft_init();
 
@@ -901,6 +988,7 @@ int main(void) {
             take_and_print_sample(now, sample_distance, sample_temperature);
         }
         const uint32_t display_now = millis_now();
+        feed_alert_update(display_now);
         if ((uint32_t)(display_now - last_display_ms) >= DISPLAY_INTERVAL_MS || feeding_requested) {
             last_display_ms = display_now;
             display_update(display_now);
