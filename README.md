@@ -223,6 +223,13 @@ Firmware- Added in buzzer and LED (SRS-03), updated distance readings to clean s
 | Setpoint response                  | Settles within chosen tolerance                   | settles         |
 | Temperature at/above 30 °C cutoff | Duty goes to zero and stays off until board reset | 0% Duty cycle   |
 
+| Setpoint (°C) | Starting temperature (°C) | Max temperature (°C) | Overshoot (°C) | Settling time | Steady error (°C) |
+| -------------- | -------------------------- | --------------------- | --------------- | ------------- | ------------------ |
+| 25             | 21                         | 26.1                  | 1.1             | 3 min 3 sec   | -0.2               |
+| 30             | 21                         | 31.8                  | 1.8             | 5 min 45 sec  | +0.3               |
+| 35             | 21                         | 36.1                  | 1.1             | 9 min 17 sec  | +0.4               |
+
+
 
 ### Current state of project
 Have all of the basic functionality implemented and tested. Removing SRS-04 (machine learning) and replaced it with camera and Blynk
