@@ -44,7 +44,7 @@ No special terms / acronyms
 | SRS-01 | Periodically measure temperature and distance and filter measurements to reduce noise, reject invalid readings (evevry minute)  |
 | SRS-02 | Identify fermentation stage using the starter height over time, manually validate based on our decisions (every 10 minutes) |
 | SRS-03 | Display the stage and provide notifications through visual + secondary source for when starter needs feeding, simulate different stages and check for correct display and notifications (as needed, average over an 8 hour time frame) |
-| SRS-04 | Algorithm/model to predict peak times and when feeding is required, find test data to validate |
+| SRS-04 | Use Blynk to transmit images over Wifi of the whole set up as prompted by user. (Used to be algorithm/model to predict peak times and when feeding is required, find test data to validate but we decided that didn't make much sense as it would be most likely just a regression model) |
 | SRS-05 | If the container is too cold, use a thermoelectric cooler to heat it back up |
 | SRS-06 | Ability to set when you want to make bread by and have it tell you the amount it needs to be fed and what ratio |
 
@@ -62,6 +62,8 @@ No special terms / acronyms
 | HRS-02 | Analog temperature-sensor measures temperatures between 15-40 C, within 3 C after calibration, compare to reference temperatures  |  
 | HRS-03 | I2C OLED display and LED/buzzer for alerts that is large enough to be easily read   |
 | HRS-04 | Securely position sensors and wires so that device can be moved, lar lid removed, turned over, etc      |
+| HRS-05 | Include camera set up in manner that can display image of full set-up|
+| HRS- 06 | Reset button to turn of buzzer, set new height after feeding|
 
 ### 7. Bill of Materials (BOM)
 
@@ -125,10 +127,10 @@ Firmware- Added in buzzer and LED (SRS-03), updated distance readings to clean s
 
 
 ### Current state of project
-Have all of the basic functionality implemented and tested. Removing SRS-04 (machine learning) and replacing it with camera and Blynk
+Have all of the basic functionality implemented and tested. Removing SRS-04 (machine learning) and replaced it with camera and Blynk
 
 ### Next week's plan
-Finalize testing with starter, get videos for final project demo, implement the scheduling part. 
+Finalize testing with starter, get videos for final project demo, implement the scheduling part, modify enclosure as needed to display all of the new parts, clean up wires. 
 
 ## Final Report
 
