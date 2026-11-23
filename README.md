@@ -50,7 +50,9 @@ The numerical limits below are revised acceptance targets. A result is pending u
 | SRS-05 | Regulate to 25 °C, targeting steady error within ±1 °C for 10 min, overshoot no more than 2 °C, and settling within 10 min. Limit heater duty to 30%. At 30 °C or an invalid thermistor reading, latch heating off within one 1 s control cycle. | V07 temperature/duty log and reference thermometer. Record settling-band definition, overshoot, steady error and shutdown timing. |
 | SRS-06 | Accept a requested baking time and recommend a feeding time and feed ratio. Recommendations must match five documented reference feeding plans. | Planned. Record five inputs, reference plans and software outputs when this feature is implemented. |
 
-**Reasons for changes.** SRS-01 now distinguishes slow fermentation monitoring from fast demonstration timing and specifies the filter added to reduce rise jitter. SRS-02 uses explicit, adjustable height thresholds. SRS-04 replaces the regression-based prediction because the team judged it to add limited value, and adds visual monitoring through the camera/Blynk. SRS-05 specifies the implemented heating-only PID and its shutdown limits. SRS-06 remains a planned feature.
+**Reasons for changes.** 
+
+SRS-01 now distinguishes slow fermentation monitoring from fast demonstration timing and specifies the filter added to reduce rise jitter. SRS-02 uses explicit, adjustable height thresholds. SRS-04 replaces the regression-based prediction because the team judged it to add limited value, and adds visual monitoring through the camera/Blynk. SRS-05 specifies the implemented heating-only PID and its shutdown limits. SRS-06 remains a planned feature.
 
 ### 6. Hardware Requirements Specification (HRS)
 
@@ -69,7 +71,9 @@ No special terms / acronyms
 | HRS-05 | Mount the OV3660/ESP32-CAM so the full jar, including lid and base, is visible in each image. Power the ESP32-CAM from regulated 5 V. | Inspect five saved snapshots and record measured camera-supply voltage during capture. |
 | HRS-06 | Use a normally-open feeding button with 30 ms debounce. A short press under 2 s pauses readings/heating and silences alerts. A hold of at least 2 s resets feeding and resumes monitoring, with a five-reading baseline established within 3 s when readings are valid. | Repeat five short and five long presses. Verify the feeding-only screen, timer, baseline and count. Hold for 5 s to check that one hold produces one reset. |
 
-**Reasons for changes.** HRS-01 specifies the optical ToF sensor now installed. HRS-03 replaces the proposed I²C OLED with the SPI TFT used in the prototype. HRS-04 adds a repeatable mounting check because sensor movement changes calculated rise. HRS-05 adds camera coverage and power checks. HRS-06 separates jar handling from baseline reset through short/long presses.
+**Reasons for changes.** 
+
+HRS-01 specifies the optical ToF sensor now installed. HRS-03 replaces the proposed I²C OLED with the SPI TFT used in the prototype. HRS-04 adds a repeatable mounting check because sensor movement changes calculated rise. HRS-05 adds camera coverage and power checks. HRS-06 separates jar handling from baseline reset through short/long presses.
 
 ### 7. Bill of Materials (BOM)
 
@@ -230,6 +234,7 @@ Have all of the basic functionality implemented and tested. Removing SRS-04 (mac
 
 ### Next week's plan
 Finalize testing with starter, get videos for final project demo, implement the scheduling part, modify enclosure as needed to display all of the new parts, clean up wires. 
+
 
 ### Remaining elements
 
