@@ -64,9 +64,7 @@
 // PC3 -> series resistor -> small passive piezo; other terminal -> GND.
 #define FEED_ALERT_DURATION_MS 2000U
 #define FEED_ALERT_REPEAT_MS 180000UL
-#define INDICATOR_PWM_LEVELS 64U
 
-static volatile uint8_t heater_led_levels;
 static volatile uint16_t buzzer_remaining_ms;
 
 static void indicators_init(void) {
@@ -83,16 +81,7 @@ static void indicators_init(void) {
 }
 
 ISR(TIMER2_COMPA_vect) {
-    static uint8_t led_phase;
     static uint8_t tone_phase;
-
-    // PC4 software PWM, 8 kHz / 64 = 125 Hz.
-    if (led_phase < heater_led_levels) {
-        PORTC |= _BV(PC4);
-    } else {
-        PORTC &= (uint8_t)~_BV(PC4);
-    }
-    led_phase = (led_phase + 1U) & (INDICATOR_PWM_LEVELS - 1U);
 
     // Passive piezo: 2 kHz, 25% duty. Volume also depends on hardware.
     if (buzzer_remaining_ms != 0U && tone_phase == 0U) {
@@ -263,9 +252,12 @@ static void heater_set_pwm(uint8_t pwm) {
     TCCR0A = _BV(WGM01) | _BV(WGM00) |
              (pwm != 0U ? _BV(COM0B1) : 0U);
     heater_pwm = pwm;
-    // Track actual commanded duty, including zero on heater faults.
-    heater_led_levels =
-        (uint8_t)(((uint16_t)pwm * INDICATOR_PWM_LEVELS + 127U) / 255U);
+    // Full-brightness status LED whenever heater output is requested.
+    if (pwm != 0U) {
+        PORTC |= _BV(PC4);
+    } else {
+        PORTC &= (uint8_t)~_BV(PC4);
+    }
 }
 
 static void heater_update(float dt_seconds) {
@@ -557,8 +549,8 @@ static int32_t display_rate_centi_cm_per_min;
 
 // Percentage rise is change in starter HEIGHT / height at feeding.
 // An ultrasonic gap alone cannot supply the denominator.
-#ifndef SENSOR_TO_JAR_BOTTOM_TENTHS_CM
-#define SENSOR_TO_JAR_BOTTOM_TENTHS_CM 300UL  // 30 cm, measured from sensor face.
+#ifndef SENSOR_TO_JAR_BOTTOM_CENTI_CM
+#define SENSOR_TO_JAR_BOTTOM_CENTI_CM 1775UL  // 17.75 cm from sensor face to inside bottom.
 // Recheck this distance if the sensor mount or jar changes.
 #endif
 #define RISING_THRESHOLD_TENTHS_PERCENT 100L
@@ -645,19 +637,20 @@ static void starter_reset(void) {
 
 static void starter_measurement(uint32_t distance, uint32_t now) {
     rise_percent_valid = false;
-    const int32_t initial_height =
-        (int32_t)SENSOR_TO_JAR_BOTTOM_TENTHS_CM -
-        (int32_t)baseline_distance_tenths_cm;
-    if (!baseline_valid || initial_height <= 0 ||
-        distance > SENSOR_TO_JAR_BOTTOM_TENTHS_CM) {
+    const int32_t initial_height_centi_cm =
+        (int32_t)SENSOR_TO_JAR_BOTTOM_CENTI_CM -
+        (int32_t)baseline_distance_tenths_cm * 10L;
+    if (!baseline_valid || initial_height_centi_cm <= 0 ||
+        distance * 10UL > SENSOR_TO_JAR_BOTTOM_CENTI_CM) {
         decline_samples = 0U;
         peak_candidate_valid = false;
         state_has_sample = false;
         return;
     }
-    const int32_t height_change =
-        (int32_t)baseline_distance_tenths_cm - (int32_t)distance;
-    rise_tenths_percent = (int32_t)(((int64_t)height_change * 1000L) / initial_height);
+    const int32_t height_change_centi_cm =
+        ((int32_t)baseline_distance_tenths_cm - (int32_t)distance) * 10L;
+    rise_tenths_percent =
+        (int32_t)(((int64_t)height_change_centi_cm * 1000L) / initial_height_centi_cm);
     rise_percent_valid = true;
 
     // Require confirmation from fresh readings after a measurement outage.
@@ -764,7 +757,7 @@ static void display_update(uint32_t now) {
         snprintf(text, sizeof(text), "HEAT %u PCT",
                  (unsigned int)(((uint32_t)heater_pwm * 100U + 127U) / 255U));
         tft_line(145U, text, TFT_YELLOW);
-    } else if (SENSOR_TO_JAR_BOTTOM_TENTHS_CM == 0UL) {
+    } else if (SENSOR_TO_JAR_BOTTOM_CENTI_CM == 0UL) {
         tft_line(145U, "SET JAR DEPTH", TFT_RED);
     } else if (!baseline_valid) {
         tft_line(145U, "BASELINE PENDING", TFT_RED);
