@@ -1,9 +1,16 @@
 #pragma once
 
-// Copy this file to wifi_config.h and enter your 2.4 GHz Wi-Fi credentials.
-// wifi_config.h is ignored by Git. Keep credentials out of screenshots/logs.
+// Keep this file out of Git (add wifi_config.h to .gitignore).
+
+// Blynk: copy these three lines from Blynk Console -> your device -> Device Info.
+#define BLYNK_TEMPLATE_ID "TMPL2D1L4lA0u"
+#define BLYNK_TEMPLATE_NAME "ESP32 Cam"
+#define BLYNK_AUTH_TOKEN "GfWEkRy9KwCrT5sBEkmJh3guww9S315w"
+#define BLYNK_PRINT Serial
+
+// Wi-Fi (2.4 GHz). Your phone must be on this same network to see the photos.
 static const char WIFI_SSID[] = "AirPennNet-Device";
 static const char WIFI_PASSWORD[] = "penn1740wifi";
 
-// Capture at startup and every five minutes.
-static const uint32_t SNAPSHOT_INTERVAL_MS = 300000UL;
+// New photo every 10 seconds (milliseconds).
+static const uint32_t SNAPSHOT_INTERVAL_MS = 10000UL;
