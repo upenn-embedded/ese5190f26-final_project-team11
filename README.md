@@ -272,6 +272,10 @@ The greatest remaining hardware risk is the thermoelectric element's missing fus
 
 Additional components could make the device top-heavy. Add another layer of laser-cut material at the base and check stability with all components installed.
 
+### 8. Questions for TA
+
+No questions. 
+
 ## Final Report
 
 Don't forget to make the GitHub pages public website!
