@@ -202,14 +202,41 @@ Have all of the functionality done, need to actually put everything in the prope
 Actaully test with the sourdough starter, update our label threshold based on the real readings, figure out how to put things with the jar and update box as needed to fit everything, validate PID control
 
 ## MVP Demo
-### Last week's progress
-Hardware- laser cut the enclosure, attached everything to jar (HRS-04), added reset button for feedings (HRS-06)
 
-Firmware- Added in buzzer and LED (SRS-03), updated distance readings to clean signal, added camera and Blynk transmission (SRS-04), tested PID (SRS-05), 
+### 1. System block diagram and hardware implementation
+
+![Updated block diagram](./updated_circuit.png)
+
+The ATmega328PB reads a VL53L4CD distance sensor over I²C and a thermistor through its ADC. It drives an SPI TFT display, a feeding button, an LED and a buzzer, and controls the thermoelectric element through a MOSFET. A separate ESP32-CAM captures images for Blynk. The laser-cut enclosure supports the jar and electronics.
+
+The ESP32-CAM uses a separate regulated 5 V supply and the ATmega uses a 5 V power bank through the 5V pin. The thermoelectric element uses a separate external supply, currently limited to 3 V and 0.5 A for bench testing, and shares ground with the ATmega for MOSFET control. The time of flight sensor uses the ATmega's 3.3 V output. The remaining sensors, display, button, LED and buzzer use the ATmega board’s power rails, with the appropriate supply voltage for each component.
+
+### 2. Firmware implementation
+
+The firmware samples distance and temperature, calculates percentage rise from starter height at feeding, and displays Fed, Rising, Peaked, Collapsing or Starving. Distance filtering uses three-frame medians, temporal filtering and a rise deadband to reduce jitter. A short button press pauses monitoring and heating for feeding; a long press resets the feeding timer and captures a new baseline.
+
+Bare-metal drivers handle I²C communication with the VL53L4CD and SPI commands/text rendering for the TFT. Timer-driven PWM runs the heating-only PID, with a 25 °C target, 30% duty cap and shutdown at 30 °C or an invalid temperature. The LED indicates a heater command, and the buzzer provides feeding reminders. Separate camera firmware handles Wi-Fi and Blynk image requests.
+
+### 3. Device demonstration
+
+![MVP hardware setup](./MVPsetup.JPG)
+
+Device demonstration completed during TA check-off. Showed PID with the Peltier cooler and thermistor, Peltier drawing less current as nears setpoint. Demonstrated state changes using controlled movement of lid with attached distance sensor, along with appropriate feeding alerts and button presses for resetting. Showed camera upload through Blynk interface onto phone. 
 
 
 
-## V07 — Heater control
+### 4. Software requirements progress
+
+| Requirement | MVP progress and evidence |
+|---|---|
+| SRS-01: Sensor sampling and filtering | Implemented. V01–V03 record sensor tests; the current filter and timing checks still need recorded results. |
+| SRS-02: Starter state estimation | Implemented for controlled demonstrations. Real-starter validation remains pending. |
+| SRS-03: Display and feeding alerts | LCD, LED and buzzer implemented. V05 records LCD/serial agreement; alert timing still needs recording. |
+| SRS-04: Camera/Blynk images | Implemented in place of the proposed machine-learning feature. Still needs time validation. |
+| SRS-05: Heating PID | Bench-tested; V07 results are below. The full 10-minute stability check and shutdown timing still need documentation. |
+| SRS-06: Feeding schedule recommendations | Planned; not yet implemented. |
+
+#### V07 — Heater control
 
 | Test                               | Expected behavior                                 | Measured result |
 | ---------------------------------- | ------------------------------------------------- | --------------- |
@@ -224,28 +251,26 @@ Firmware- Added in buzzer and LED (SRS-03), updated distance readings to clean s
 | 30             | 21                         | 31.8                  | 1.8             | 5 min 45 sec  | +0.3               |
 | 35             | 21                         | 36.1                  | 1.1             | 9 min 17 sec  | +0.4               |
 
+### 5. Hardware requirements progress
 
-
-### Current state of project
-Have all of the basic functionality implemented and tested. Removing SRS-04 (machine learning) and replaced it with camera and Blynk
-
-![Sketch](./MVPsetup.JPG)
-
-
-### Next week's plan
-Finalize testing with starter, get videos for final project demo, implement the scheduling part, modify enclosure as needed to display all of the new parts, clean up wires. 
-
-
-### Remaining elements
-
-We plan to add a website for viewing camera images in a browser, alongside the existing Blynk interface. We are also considering water/flour measurement or stirring as optional extensions.
-
-### Remaining risks and mitigation
-
-| Remaining risk | Plan to reduce the risk |
+| Requirement | MVP progress and evidence |
 |---|---|
-| The thermoelectric cooler currently has no fuse. | Keep bench testing at 3 V with a 0.5 A supply current limit and monitor the setup. Fuse protection remains outstanding. |
-| Additional components could make the device top-heavy and unbalanced. | Add another layer of laser-cut material at the base to stabilize the device, then check stability with all components installed. |
+| HRS-01: Distance sensor | VL53L4CD installed and reading. V01 contains distance measurements; repeat the specified accuracy checks with the current sensor. |
+| HRS-02: Thermistor | Installed and compared with reference temperatures in V02. Complete the specified five-point range check. |
+| HRS-03: TFT, LED and buzzer | Installed and operating. Record the 30 cm readability/audibility checks. |
+| HRS-04: Stable jar/sensor mounting | Laser-cut enclosure assembled. Five removal/replacement checks remain pending. |
+| HRS-05: Camera mounting and power | ESP32-CAM captures images for Blynk. Record coverage in five snapshots and supply voltage during capture. |
+| HRS-06: Feeding button | Short/long press behavior implemented. Repeat the prescribed press and baseline-capture checks for the current firmware. |
+
+### 6. Remaining elements
+
+Finalize real-starter testing and record time lapses for final demo. Implement feeding scheduling, refine the enclosure and clean up wiring. Add a website for viewing camera images alongside Blynk. Water/flour measurement or stirring are possible extensions.
+
+### 7. Remaining risks and mitigation
+
+The greatest remaining hardware risk is the thermoelectric element's missing fuse. Bench testing is currently limited to 3 V with a 0.5 A supply current limit and monitoring; fuse protection remains outstanding.
+
+Additional components could make the device top-heavy. Add another layer of laser-cut material at the base and check stability with all components installed.
 
 ## Final Report
 
