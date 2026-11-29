@@ -4,11 +4,11 @@
 
 **Team Name:**
 
-| Team Member Name | Email Address                 |
-| ---------------- | ----------------------------- |
-| Elizabeth Luo    | eluo@engineering.upenn.edu    |
-| Owen Tuleya      | otuleya@engineering.upenn.edu |
-| Ajay Sheth       | shethab@engineering.upenn.edu |
+| Team Member Name | Email Address       |
+|------------------|---------------------|
+| Elizabeth Luo        | eluo@engineering.upenn.edu           |
+| Owen Tuleya         | otuleya@engineering.upenn.edu           |
+| Ajay Sheth       | shethab@engineering.upenn.edu           |
 
 **GitHub Repository URL:** https://github.com/upenn-embedded/ese5190f26-final_project-team11
 
@@ -18,11 +18,11 @@
 
 ### 1. Abstract
 
-Our project is an interactive sourdough starter monitoring system, similar to the idea of a virtual pet. The device will use temperature and the starter's rise to monitor fermentation activity. Using the sensor data and other analysis, the system estimated the fermentation state and provides feedback through a display and includes indicators for feeding times.
+Our project is an interactive sourdough starter monitoring system, similar to the idea of a virtual pet. The device will use temperature and the starter's rise to monitor fermentation activity. Using the sensor data and other analysis, the system estimated the fermentation state and provides feedback through a display and includes indicators for feeding times. 
 
 ### 2. Motivation
 
-Maintaining a starter requires regular feeding to ensure the starter is active. Fermentation rates can vary depending on temperature, feeding ratios, and starter activity, making it difficult to determine when the starter is at its peak. This project makes it easier to maintain a sourdough starter and provides more accurate feedback than just the standard visual cues. This project is interesting as the application has many variables, which will make the final testing of various scenarios more complicated. The project also includes many visual graphics aspects and human interaction.
+Maintaining a starter requires regular feeding to ensure the starter is active. Fermentation rates can vary depending on temperature, feeding ratios, and starter activity, making it difficult to determine when the starter is at its peak. This project makes it easier to maintain a sourdough starter and provides more accurate feedback than just the standard visual cues. This project is interesting as the application has many variables, which will make the final testing of various scenarios more complicated. The project also includes many visual graphics aspects and human interaction. 
 
 ### 3. System Block Diagram
 
@@ -31,7 +31,6 @@ Maintaining a starter requires regular feeding to ensure the starter is active. 
 ### 4. Design Sketches
 
 ![Sketch](./final_project_sketch.jpg)
-
 ### 5. Software Requirements Specification (SRS)
 
 **5.1 Definitions, Abbreviations**
@@ -40,14 +39,20 @@ No special terms / acronyms
 
 **5.2 Functionality**
 
-| ID     | Description                                                                                                                                                                                                                                                                               |
-| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| SRS-01 | Periodically measure temperature and distance and filter measurements to reduce noise, reject invalid readings (evevry minute)                                                                                                                                                            |
-| SRS-02 | Identify fermentation stage using the starter height over time, manually validate based on our decisions (every 10 minutes)                                                                                                                                                               |
-| SRS-03 | Display the stage and provide notifications through visual + secondary source for when starter needs feeding, simulate different stages and check for correct display and notifications (as needed, average over an 8 hour time frame)                                                    |
-| SRS-04 | Use Blynk to transmit images over Wifi of the whole set up as prompted by user. (Used to be algorithm/model to predict peak times and when feeding is required, find test data to validate but we decided that didn't make much sense as it would be most likely just a regression model) |
-| SRS-05 | If the container is too cold, use a thermoelectric cooler to heat it back up                                                                                                                                                                                                              |
-| SRS-06 | Ability to set when you want to make bread by and have it tell you the amount it needs to be fed and what ratio                                                                                                                                                                           |
+The numerical limits below are revised acceptance targets. A result is pending until a measurement or test record supports it.
+
+| ID | Requirement | Validation method |
+|---|---|---|
+| SRS-01 | Sample temperature every 60 s and distance every 300 s in normal mode. Test mode uses 3 s and 0.5 s. Use three valid ToF frames per median, temporal filtering with a 2 s time constant, and a 1-percentage-point rise deadband. Invalid batches produce NA. | V01–V03. Also compare 20 timestamp intervals with the configured interval, allowing ±10%, and compare stationary raw/filtered rise variation over 60 s. |
+| SRS-02 | Estimate Fed below 10% rise, Rising from 10%, and Peaked after two readings confirm at least 90% rise. Confirm Collapsing after two readings at least 5 percentage points below the tracked maximum. Show Starving after a previously peaked starter returns to 10% rise or less. | V8 real-starter observations, plus a controlled target sequence crossing each threshold. Record expected and actual states. |
+| SRS-03 | Update the LCD within 1 s of a new value. Show temperature, percentage rise and state. When Starving, activate the feeding alert for 2 s every 180 s until feeding starts. | V05 display/serial comparison. Time three alert bursts and their repeat intervals. |
+| SRS-04 | Capture a JPEG on the Blynk photo-button request. Display the new image in Blynk within 10 s of capture while the phone and camera share Wi-Fi. | Test five manual requests and serial capture timestamps. |
+| SRS-05 | Regulate to 25 °C, targeting steady error within ±1 °C for 10 min, overshoot no more than 2 °C, and settling within 10 min. Limit heater duty to 30%. At 30 °C or an invalid thermistor reading, latch heating off within one 1 s control cycle. | V07 temperature/duty log and reference thermometer. Record settling-band definition, overshoot, steady error and shutdown timing. |
+| SRS-06 | Accept a requested baking time and recommend a feeding time and feed ratio. Recommendations must match five documented reference feeding plans. | Planned. Record five inputs, reference plans and software outputs when this feature is implemented. |
+
+**Reasons for changes.** 
+
+SRS-01 now distinguishes slow fermentation monitoring from fast demonstration timing and specifies the filter added to reduce rise jitter. SRS-02 uses explicit, adjustable height thresholds. SRS-04 replaces the regression-based prediction because the team judged it to add limited value, and adds visual monitoring through the camera/Blynk. SRS-05 specifies the implemented heating-only PID and its shutdown limits. SRS-06 remains a planned feature.
 
 ### 6. Hardware Requirements Specification (HRS)
 
@@ -57,52 +62,55 @@ No special terms / acronyms
 
 **6.2 Functionality**
 
-| ID      | Description                                                                                                                                                            |
-| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| HRS-01  | Distance sensor detects changes in starter height, able to detect 5mm difference at a disatnce of 15-20 cm, manually position test heights and compare sensor readings |
-| HRS-02  | Analog temperature-sensor measures temperatures between 15-40 C, within 3 C after calibration, compare to reference temperatures                                       |
-| HRS-03  | I2C OLED display and LED/buzzer for alerts that is large enough to be easily read                                                                                      |
-| HRS-04  | Securely position sensors and wires so that device can be moved, lar lid removed, turned over, etc                                                                     |
-| HRS-05  | Include camera set up in manner that can display image of full set-up                                                                                                  |
-| HRS- 06 | Reset button to turn of buzzer, set new height after feeding                                                                                                           |
+| ID |  Requirement | Validation method |
+|---|---|---|
+| HRS-01 | Use the VL53L4CD to detect a 5 mm height change at a 15–20 cm gap, with absolute distance error no greater than 5 mm. | V01. Collect five readings at each reference position and test two controlled 5 mm movements. Repeat with the installed sensor. |
+| HRS-02 | Measure temperature over 15–40 °C with error within ±3 °C after calibration. | V02. Compare against a reference thermometer at five or more temperatures spanning the range. |
+| HRS-03 | Use the 128×160 SPI TFT, readable from 30 cm. The LED indicates a nonzero heater command. The buzzer must be audible at 30 cm during feeding reminders. | V05, plus observed LED on/off and buzzer checks. Record viewing/listening distance. |
+| HRS-04 | Keep the sensor-to-inside-bottom distance fixed and configured from measurement, currently 18.5 cm. After five jar/lid removal-and-replacement cycles, the reference reading must shift by no more than 5 mm, with no loose sensor or wire connections. | V8 handling observations and repeated V01 reference measurements. |
+| HRS-05 | Mount the OV3660/ESP32-CAM so the full jar, including lid and base, is visible in each image. Power the ESP32-CAM from regulated 5 V. | Inspect five saved snapshots and record measured camera-supply voltage during capture. |
+| HRS-06 | Use a normally-open feeding button with 30 ms debounce. A short press under 2 s pauses readings/heating and silences alerts. A hold of at least 2 s resets feeding and resumes monitoring, with a five-reading baseline established within 3 s when readings are valid. | Repeat five short and five long presses. Verify the feeding-only screen, timer, baseline and count. Hold for 5 s to check that one hold produces one reset. |
+
+**Reasons for changes.** 
+
+HRS-01 specifies the optical ToF sensor now installed. HRS-03 replaces the proposed I²C OLED with the SPI TFT used in the prototype. HRS-04 adds a repeatable mounting check because sensor movement changes calculated rise. HRS-05 adds camera coverage and power checks. HRS-06 separates jar handling from baseline reset through short/long presses.
 
 ### 7. Bill of Materials (BOM)
 
 We will use the ATmega328PB as the microcontroller for sensor readings, timing, output control, and monitoring logic. We will use an analog sensor and distance sensor to monitor the state of the sourdough starter. We will have an OLED display to show the temperature and fermentation activity, and an LED/buzzer to indicate when to feed. We will require some power supply and voltage regulators to provide stable voltages to the microcontroller and the different power requirements.
 
 [BOM](https://docs.google.com/spreadsheets/d/1BXuWdwgSTqPRI9hT9iyfIWgqCoO9I4r5VdBKyx0qt_k/edit?gid=2071228825#gid=2071228825)
-
 ### 8. Final Demo Goals
 
-Starter normally rises over a period of several hours, which we cannot demo in the time frame. We will include a time lapse and simulated live demo by moving something closer to the sensor, showing the different displays and notifications.
+Starter normally rises over a period of several hours, which we cannot demo in the time frame. We will include a time lapse and simulated live demo by moving something closer to the sensor, showing the different displays and notifications. 
+
 
 ### 9. Sprint Planning
 
-| Milestone  | Functionality Achieved                                                                               | Distribution of Work                                                                                               |
-| ---------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Sprint #1  | Finalize system design and components, establish communication with sensors and display              | Elizabeth- Assemble sensor circuits; Owen- CAD enclosure + sensor mount; Ajay- Set up peripheral communication     |
-| Sprint #2  | Integrate sensor readings, implement filtering, tracking, develop OLED interface and controls        | Elizabeth- Implement filtering and algorithm; Owen- Fabricate enclosure; Ajay- Develop display and controls        |
-| MVP Demo   | Measures starter height and temperature, identifies fermentation stages, updates display accordingly | Together work on integration and troubleshooting                                                                   |
-| Final Demo | Add on feeding interactions, increase reliability of fermentation-state detection and prediction     | Elizabeth- Refine algorithm for prediction; Owen- Finalize mechanical assembly; Ajay- Validate sensor measurements |
+| Milestone  | Functionality Achieved | Distribution of Work |
+| ---------- | ---------------------- | -------------------- |
+| Sprint #1  |     Finalize system design and components, establish communication with sensors and display      |  Elizabeth- Assemble sensor circuits; Owen- CAD enclosure + sensor mount; Ajay- Set up peripheral communication   |
+| Sprint #2  |       Integrate sensor readings, implement filtering, tracking, develop OLED interface and controls   | Elizabeth- Implement filtering and algorithm; Owen- Fabricate enclosure; Ajay- Develop display and controls |
+| MVP Demo   |          Measures starter height and temperature, identifies fermentation stages, updates display accordingly              |              Together work on integration and troubleshooting        |
+| Final Demo |          Add on feeding interactions, increase reliability of fermentation-state detection and prediction              |              Elizabeth- Refine algorithm for prediction; Owen- Finalize mechanical assembly; Ajay- Validate sensor measurements       |
 
 **This is the end of the Project Proposal section. The remaining sections will be filled out based on the milestone schedule.**
 
 ## Sprint Review #1
 
 ### Last week's progress
-
 Hardware- set up the thermistor and distance sensor. Did general CAD for set up, giving a place to put the jar, a spot for the led to go, and a housing for the electronics. (HRS-01, HRS-02)
 
+
 ![Sketch](./ese519finalprojectcad.png)
+
 
 Firmware- take thermistor readings every minute, distance readings every 5 minutes. For both, take three readings 100 ms apart and average to get the final measurement. Calculate the rate of change of the distance to track growth. (SRS-01)
 
 ### Current state of project
-
 Camera that we had requested is out of stock so need to pivot to finding something else, will have to wait on that to come in. Otherwise, CAD just needs to be finalized then printed and electronics just need to be finished testing and then integrated into one system slowly.
 
 ### Next week's plan
-
 Hardware- set up the heating element, integrate with thermistor through PID to keep constant temperature. Laser Cut if time permits.
 
 Firmware - Integrate sensor readings and start implementing fermentation tracking.
@@ -110,27 +118,11 @@ Firmware - Integrate sensor readings and start implementing fermentation trackin
 ## Sprint Review #2
 
 ### Last week's progress
-
 Hardware- added reset button for weighing, heating element, LCD (See IMG_2366.MOV for video to see rising states, reset, temp sensor readings) (HRS-03)
 
 Firmware- Added PID, validated sensors, output, determine rising stage (see validation.md) (SRS-02, SRS-03, SRS-05)
 
-## Requirements covered
-
-| Requirement                                                | Relevant tests                                                                                                  | Result or remaining work                                                                                                                    |
-| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| SRS-01 — Sensor sampling, filtering, and invalid readings | V01 distance measurements, V02 temperature measurements, V03 three-ping averaging, V04 invalid baseline capture | Sampling-interval accuracy and general sensor-fault recovery are outside the revised tests. Record invalid-echo outcomes in V03 if tested.  |
-| SRS-02 — Stage classification                             | V8 real starter validation                                                                                      | Compare logged states with observed rise, maximum height, and collapse.                                                                     |
-| SRS-03 — Display and feeding indications                  | V04 feeding reset, V05 LCD/serial agreement, V8 feeding indications during fermentation                         | Record results for the displayed state and feeding indication. Secondary LED/buzzer alerts need evidence if included in the implementation. |
-| SRS-04 — Peak-time and feeding-time prediction            | V8 provides observed peak and feeding data                                                                      | V8 compares detected states with observations. Prediction accuracy needs a predicted future event time and its actual occurrence time.      |
-| SRS-05 — Temperature control                              | V07 heater control                                                                                              | Record heater output, setpoint response, overshoot, settling time, steady error, and cutoff behavior.                                       |
-| SRS-06 — Bread scheduling and feeding ratio               | No corresponding test in the revised worksheet                                                                  | Record implementation status and validation as pending.                                                                                     |
-| HRS-01 — Detect a 5 mm height change at a 15–20 cm gap   | V01 distance accuracy and 0.5 cm movement test                                                                  | Compare measured error with the 5 mm acceptance limit and verify detection of the controlled change.                                        |
-| HRS-02 — Temperature accuracy over 15–40 °C             | V02 thermistor accuracy                                                                                         | Compare reference and logged temperatures with the 3 °C acceptance limit.                                                                  |
-| HRS-03 — Readable display and secondary alerts            | V05 LCD/serial agreement, V8 observed software states                                                           | Record readability and any secondary-alert checks. The implemented SPI TFT differs from the README's I²C OLED specification.               |
-| HRS-04 — Mounting stability during handling               | V8 readings before and after removing/replacing the jar or lid                                                  | Record the handling tested and any resulting measurement changes. Other handling and wire-retention checks remain to be documented.         |
-
-V06 checks distance change and rate calculations, supporting the height-trend measurements used for SRS-02.
+Requirement-by-requirement outcomes are recorded in [Final Report results](#3-results). Detailed measurements are in [validation.md](./validation.md) and the test tables below.
 
 ## V01 — Distance accuracy and height-change detection
 
@@ -204,23 +196,47 @@ Expected distance change is current gap minus previous valid gap. Expected rate 
 | 14.9              | 12.2             | 7200             | -2.7 cm / -0.023 cm/min | -2.7 cm / -0.023 cm/min |
 
 ### Current state of project
-
 Have all of the functionality done, need to actually put everything in the proper setting
 
 ### Next week's plan
-
 Actaully test with the sourdough starter, update our label threshold based on the real readings, figure out how to put things with the jar and update box as needed to fit everything, validate PID control
 
 ## MVP Demo
 
-### Last week's progress
+### 1. System block diagram and hardware implementation
 
-Hardware- laser cut the enclosure, attached everything to jar (HRS-04), added reset button for feedings (HRS-06), added camera (HRS-)
+![Updated block diagram](./updated_circuit.png)
 
-Firmware- Added in buzzer and LED (SRS-03), updated distance readings to clean signal, added camera and Blynk transmission (SRS-04), tested PID (SRS-05),
+The ATmega328PB reads a VL53L4CD distance sensor over I²C and a thermistor through its ADC. It drives an SPI TFT display, a feeding button, an LED and a buzzer, and controls the thermoelectric element through a MOSFET. A separate ESP32-CAM captures images for Blynk. The laser-cut enclosure supports the jar and electronics.
+
+The ESP32-CAM uses a separate regulated 5 V supply and the ATmega uses a 5 V power bank through the 5V pin. The thermoelectric element uses a separate external supply, currently limited to 3 V and 0.5 A for bench testing, and shares ground with the ATmega for MOSFET control. The time of flight sensor uses the ATmega's 3.3 V output. The remaining sensors, display, button, LED and buzzer use the ATmega board’s power rails, with the appropriate supply voltage for each component.
+
+### 2. Firmware implementation
+
+The firmware samples distance and temperature, calculates percentage rise from starter height at feeding, and displays Fed, Rising, Peaked, Collapsing or Starving. Distance filtering uses three-frame medians, temporal filtering and a rise deadband to reduce jitter. A short button press pauses monitoring and heating for feeding; a long press resets the feeding timer and captures a new baseline.
+
+Bare-metal drivers handle I²C communication with the VL53L4CD and SPI commands/text rendering for the TFT. Timer-driven PWM runs the heating-only PID, with a 25 °C target, 30% duty cap and shutdown at 30 °C or an invalid temperature. The LED indicates a heater command, and the buzzer provides feeding reminders. Separate camera firmware handles Wi-Fi and Blynk image requests.
+
+### 3. Device demonstration
+
+![MVP hardware setup](./MVPsetup.JPG)
+
+Device demonstration completed during TA check-off. Showed PID with the Peltier cooler and thermistor, Peltier drawing less current as nears setpoint. Demonstrated state changes using controlled movement of lid with attached distance sensor, along with appropriate feeding alerts and button presses for resetting. Showed camera upload through Blynk interface onto phone. 
 
 
-## V07 — Heater control
+
+### 4. Software requirements progress
+
+| Requirement | MVP progress and evidence |
+|---|---|
+| SRS-01: Sensor sampling and filtering | Implemented. V01–V03 record sensor tests; the current filter and timing checks still need recorded results. |
+| SRS-02: Starter state estimation | Implemented for controlled demonstrations. Real-starter validation remains pending. |
+| SRS-03: Display and feeding alerts | LCD, LED and buzzer implemented. V05 records LCD/serial agreement; alert timing still needs recording. |
+| SRS-04: Camera/Blynk images | Implemented in place of the proposed machine-learning feature. Still needs time validation. |
+| SRS-05: Heating PID | Bench-tested; V07 results are below. The full 10-minute stability check and shutdown timing still need documentation. |
+| SRS-06: Feeding schedule recommendations | Planned; not yet implemented. |
+
+#### V07 — Heater control
 
 | Test                               | Expected behavior                                 | Measured result |
 | ---------------------------------- | ------------------------------------------------- | --------------- |
@@ -235,18 +251,30 @@ Firmware- Added in buzzer and LED (SRS-03), updated distance readings to clean s
 | 30             | 21                         | 31.8                  | 1.8             | 5 min 45 sec  | +0.3               |
 | 35             | 21                         | 36.1                  | 1.1             | 9 min 17 sec  | +0.4               |
 
-### Current state of project
+### 5. Hardware requirements progress
 
-Have all of the basic functionality implemented and tested. Removing SRS-04 (machine learning) and replaced it with camera and Blynk
+| Requirement | MVP progress and evidence |
+|---|---|
+| HRS-01: Distance sensor | VL53L4CD installed and reading. V01 contains distance measurements; repeat the specified accuracy checks with the current sensor. |
+| HRS-02: Thermistor | Installed and compared with reference temperatures in V02. Complete the specified five-point range check. |
+| HRS-03: TFT, LED and buzzer | Installed and operating. Record the 30 cm readability/audibility checks. |
+| HRS-04: Stable jar/sensor mounting | Laser-cut enclosure assembled. Five removal/replacement checks remain pending. |
+| HRS-05: Camera mounting and power | ESP32-CAM captures images for Blynk. Record coverage in five snapshots and supply voltage during capture. |
+| HRS-06: Feeding button | Short/long press behavior implemented. Repeat the prescribed press and baseline-capture checks for the current firmware. |
 
-![Sketch](./MVPsetup.JPG)
+### 6. Remaining elements
 
-![Sketch](./CameraWorking.png)
+Finalize real-starter testing and record time lapses for final demo. Implement feeding scheduling, refine the enclosure and clean up wiring. Add a website for viewing camera images alongside Blynk. Water/flour measurement or stirring are possible extensions.
 
+### 7. Remaining risks and mitigation
 
-### Next week's plan
+The greatest remaining hardware risk is the thermoelectric element's missing fuse. Bench testing is currently limited to 3 V with a 0.5 A supply current limit and monitoring; fuse protection remains outstanding.
 
-Finalize testing with starter, get videos for final project demo, implement the scheduling part, modify enclosure as needed to display all of the new parts, clean up wires.
+Additional components could make the device top-heavy. Add another layer of laser-cut material at the base and check stability with all components installed.
+
+### 8. Questions for TA
+
+No questions. 
 
 ## Final Report
 
@@ -274,4 +302,6 @@ If you’ve never made a GitHub pages website before, you can follow this webpag
 
 ### 4. Conclusion
 
+
 ## References
+

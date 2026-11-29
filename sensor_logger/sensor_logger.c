@@ -328,9 +328,7 @@ static void heater_update(float dt_seconds) {
 #define TFT_WHITE 0xFFFFU
 #define TFT_GREEN 0x07E0U
 #define TFT_RED 0xF800U
-#define TFT_DEEP_RED 0xB800U
 #define TFT_YELLOW 0xFFE0U
-#define TFT_YELLOW_GREEN 0xAFE0U
 #define TFT_BACKGROUND 0x0000U
 
 static void tft_spi_byte(uint8_t value) {
@@ -495,7 +493,6 @@ static bool display_temperature_valid;
 static int32_t display_temperature_centi_c;
 static bool display_distance_valid;
 static uint32_t display_distance_tenths_cm;
-static uint32_t display_distance_ms;
 static bool display_rate_valid;
 static int32_t display_rate_centi_cm_per_min;
 
@@ -626,16 +623,6 @@ static const char *starter_state_name(void) {
     }
 }
 
-static uint16_t starter_state_color(void) {
-    switch (starter_state) {
-        case STARTER_RISING: return TFT_YELLOW_GREEN;
-        case STARTER_PEAKED: return TFT_GREEN;
-        case STARTER_COLLAPSING: return TFT_RED;
-        case STARTER_STARVING: return TFT_DEEP_RED;
-        default: return TFT_YELLOW;
-    }
-}
-
 static bool feed_alert_latched;
 static uint32_t last_feed_alert_ms;
 
@@ -757,78 +744,148 @@ static void starter_measurement(uint32_t distance, uint32_t now) {
     }
 }
 
-// Integer formatting avoids pulling floating-point printf into flash.
-static void display_fixed_line(uint8_t y, const char *label, int32_t value,
-                               uint8_t decimals, const char *unit) {
-    char text[17];
-    const uint32_t magnitude = value < 0 ? (uint32_t)(-value) : (uint32_t)value;
-    const uint16_t scale = decimals == 2U ? 100U : 10U;
-    snprintf(text, sizeof(text), "%s%s%lu.%0*lu%s", label,
-             value < 0 ? "-" : "", (unsigned long)(magnitude / scale),
-             decimals, (unsigned long)(magnitude % scale), unit);
-    tft_line(y, text, TFT_WHITE);
+typedef enum {
+    TOAST_NEUTRAL,
+    TOAST_HAPPY,
+    TOAST_SAD
+} ToastMood;
+
+static void display_toast(ToastMood mood) {
+    // Each source pixel is drawn as a 4x4 block. The face is drawn over the crumb.
+    static const char toast[][13] PROGMEM = {
+        "   ######   ",
+        "  #......#  ",
+        " #........# ",
+        "#..........#",
+        "#..........#",
+        " #........# ",
+        " #........# ",
+        " #........# ",
+        " #........# ",
+        " #........# ",
+        "  ########  ",
+    };
+    const uint16_t crust = 0xC3A7U;
+    const uint16_t crumb = 0xFF19U;
+    const uint16_t face = 0x4982U;
+    tft_window(19U, 44U);
+    for (uint8_t row = 0U; row < 44U; ++row) {
+        const uint8_t art_y = row / 4U;
+        for (uint8_t x = 0U; x < 128U; ++x) {
+            uint16_t color = TFT_BACKGROUND;
+            if (x >= 40U && x < 88U) {
+                const uint8_t art_x = (x - 40U) / 4U;
+                const char pixel = (char)pgm_read_byte(&toast[art_y][art_x]);
+                if (pixel == '#') {
+                    color = crust;
+                } else if (pixel == '.') {
+                    color = crumb;
+                    const bool eyes = art_y == 5U && (art_x == 3U || art_x == 8U);
+                    const bool middle = art_x == 5U || art_x == 6U;
+                    const bool corner = art_x == 4U || art_x == 7U;
+                    if (eyes ||
+                        (mood == TOAST_HAPPY && ((art_y == 7U && corner) ||
+                                                (art_y == 8U && middle))) ||
+                        (mood == TOAST_SAD && ((art_y == 7U && middle) ||
+                                              (art_y == 8U && corner))) ||
+                        (mood == TOAST_NEUTRAL && art_y == 7U && middle)) {
+                        color = face;
+                    }
+                }
+            }
+            tft_spi_byte(color >> 8);
+            tft_spi_byte(color & 0xFFU);
+        }
+    }
+    tft_end();
 }
 
 static void display_update(uint32_t now) {
-    char text[17];
+    char text[20];
+    const bool state_valid = display_distance_valid && rise_percent_valid;
+    const char *status = "CHECKING STARTER";
+    uint16_t status_color = TFT_WHITE;
+    ToastMood mood = TOAST_NEUTRAL;
+
+    if (state_valid) {
+        mood = TOAST_HAPPY;
+        status_color = TFT_GREEN;
+        switch (starter_state) {
+            case STARTER_FED:
+                status = "FED";
+                break;
+            case STARTER_RISING:
+                status = "RISING";
+                break;
+            case STARTER_PEAKED:
+                status = "AT PEAK";
+                break;
+            case STARTER_COLLAPSING:
+                status = "FALLING";
+                status_color = TFT_YELLOW;
+                mood = TOAST_SAD;
+                break;
+            case STARTER_STARVING:
+                status = "TIME TO FEED";
+                status_color = TFT_YELLOW;
+                mood = TOAST_SAD;
+                break;
+        }
+    }
+
     tft_line(3U, "STARTER MONITOR", TFT_GREEN);
-    tft_line(23U, "TEMPERATURE", TFT_WHITE);
+    display_toast(mood);
+    tft_line(70U, status, status_color);
+
     if (display_temperature_valid) {
-        display_fixed_line(37U, "", display_temperature_centi_c, 2U, " C");
+        const int32_t centi_c = display_temperature_centi_c;
+        const uint32_t magnitude = (uint32_t)(centi_c < 0 ? -centi_c : centi_c);
+        const uint32_t tenths = (magnitude + 5U) / 10U;
+        snprintf(text, sizeof(text), "TEMP %s%lu.%lu C",
+                 centi_c < 0 && tenths != 0U ? "-" : "",
+                 (unsigned long)(tenths / 10U), (unsigned long)(tenths % 10U));
+        tft_line(89U, text, TFT_WHITE);
     } else {
-        tft_line(37U, "SENSOR ERROR", TFT_RED);
+        tft_line(89U, "CHECK TEMP PROBE", TFT_YELLOW);
     }
-    tft_line(57U, "RISE SINCE FED", TFT_WHITE);
-    if (display_distance_valid && rise_percent_valid) {
-        display_fixed_line(71U, "", rise_tenths_percent, 1U, " %");
-    } else if (!baseline_valid) {
-        snprintf(text, sizeof(text), "BASELINE %u/5", (unsigned int)baseline_sample_count);
-        tft_line(71U, text, TFT_WHITE);
+
+    if (state_valid) {
+        snprintf(text, sizeof(text), "RISE %ld%%",
+                 (long)(rise_tenths_percent / 10L));
+        tft_line(106U, text, TFT_WHITE);
     } else {
-        tft_line(71U, "RISE NA", TFT_WHITE);
+        tft_line(106U, "", TFT_WHITE);
     }
-    tft_line(91U, "ESTIMATED STATE", TFT_WHITE);
-    if (display_distance_valid && rise_percent_valid) {
-        tft_line(105U, starter_state_name(), starter_state_color());
-    } else {
-        tft_line(105U, "UNKNOWN", TFT_WHITE);
-    }
+
     const uint32_t minutes = (now - feeding_started_ms) / 60000UL;
-    if (FAST_TEST_MODE) {
-        snprintf(text, sizeof(text), "FED %luM %02luS",
-                 (unsigned long)minutes,
-                 (unsigned long)(((now - feeding_started_ms) / 1000UL) % 60U));
-    } else {
-        snprintf(text, sizeof(text), "FED %luH %02luM",
+    if (feeding_count != 0U) {
+        snprintf(text, sizeof(text), "FED %luH%02luM AGO",
                  (unsigned long)(minutes / 60U), (unsigned long)(minutes % 60U));
-    }
-    tft_line(125U, text, TFT_WHITE);
-    if (heater_fault) {
-        tft_line(145U, "HEATER FAULT", TFT_RED);
-    } else if (HEATER_ENABLED) {
-        snprintf(text, sizeof(text), "HEAT %u PCT",
-                 (unsigned int)(((uint32_t)heater_pwm * 100U + 127U) / 255U));
-        tft_line(145U, text, TFT_YELLOW);
-    } else if (SENSOR_TO_JAR_BOTTOM_CENTI_CM == 0UL) {
-        tft_line(145U, "SET JAR DEPTH", TFT_RED);
-    } else if (!baseline_valid) {
-        tft_line(145U, "BASELINE PENDING", TFT_RED);
-    } else if (!display_distance_valid) {
-        tft_line(145U, "CHECK DISTANCE", TFT_RED);
-    } else if (!rise_percent_valid) {
-        tft_line(145U, "CHECK JAR DEPTH", TFT_RED);
+        tft_line(123U, text, TFT_WHITE);
     } else {
-        snprintf(text, sizeof(text), FAST_TEST_MODE ? "RISE AGE %luS" : "RISE AGE %luM",
-                 (unsigned long)((now - display_distance_ms) /
-                                 (FAST_TEST_MODE ? 1000UL : 60000UL)));
-        tft_line(145U, text, TFT_WHITE);
+        tft_line(123U, "", TFT_WHITE);
     }
+
+    const char *warning = "";
+    if (heater_fault) {
+        warning = "HEATER FAULT";
+    } else if (SENSOR_TO_JAR_BOTTOM_CENTI_CM == 0UL ||
+               (display_distance_valid && !rise_percent_valid &&
+                (baseline_valid ||
+                 display_distance_tenths_cm * 10UL >= SENSOR_TO_JAR_BOTTOM_CENTI_CM))) {
+        warning = "CHECK JAR DEPTH";
+    } else if (!display_distance_valid) {
+        warning = "CHECK JAR SENSOR";
+    }
+    tft_line(145U, warning, TFT_RED);
 }
 
 static void display_feeding_in_progress(void) {
     tft_clear();
-    tft_line(65U, "FEEDING", TFT_YELLOW);
-    tft_line(85U, "IN PROGRESS", TFT_YELLOW);
+    display_toast(TOAST_NEUTRAL);
+    tft_line(70U, "FEEDING", TFT_YELLOW);
+    tft_line(91U, "HOLD BUTTON", TFT_WHITE);
+    tft_line(106U, "WHEN DONE", TFT_WHITE);
 }
 
 static void display_reset_after_feeding(void) {
@@ -836,7 +893,7 @@ static void display_reset_after_feeding(void) {
     display_rate_valid = false;
     starter_reset();
     tft_clear();
-    tft_line(71U, "NEW BASELINE...", TFT_GREEN);
+    tft_line(70U, "CHECKING STARTER", TFT_WHITE);
 }
 
 static void take_and_print_sample(uint32_t elapsed_ms, bool sample_distance,
@@ -869,7 +926,6 @@ static void take_and_print_sample(uint32_t elapsed_ms, bool sample_distance,
         }
         if (distance_valid) {
             display_distance_tenths_cm = distance_tenths_cm;
-            display_distance_ms = elapsed_ms;
             starter_measurement(distance_tenths_cm, elapsed_ms);
         }
     }
