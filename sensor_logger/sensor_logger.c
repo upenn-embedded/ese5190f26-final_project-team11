@@ -315,12 +315,100 @@ static void heater_update(float dt_seconds) {
     heater_set_pwm((uint8_t)(duty * 255.0f + 0.5f));
 }
 
+// MG996R servo on PB1 (OC1A), powered from a separate 5 V supply with a
+// shared ground. Timer1 fast PWM mode 14 at F_CPU/8 = 2 MHz (0.5 us ticks),
+// TOP = ICR1 = 39999 gives a 20 ms (50 Hz) frame. The hardware generates
+// every pulse; changing position is a single OCR1A write.
+#define SERVO_PERIOD_TICKS 40000U
+#define SERVO_MIN_TICKS 2000U  // Pulse width at 0 degrees (1.0 ms).
+#define SERVO_MAX_TICKS 4000U  // Pulse width at 180 degrees (2.0 ms).
+#define SERVO_MAX_ANGLE 180U
+#define SERVO_CLOSED_DEG 0U
+#define SERVO_OPEN_DEG 90U
+// Flour dispenser. A long button press (user has added water) opens the
+// servo to drop flour, holds for SERVO_OPEN_HOLD_MS, then closes by itself.
+#define SERVO_OPEN_HOLD_MS 3000UL
+// After closing, wait this long for flour to land before measuring a new
+// baseline, so the baseline includes the flour and is not taken mid-pour.
+#define SERVO_SETTLE_MS 3000UL
+
+static bool servo_is_open;
+static bool servo_settling;
+static uint32_t servo_opened_ms;
+static uint32_t servo_hold_ms;
+static uint32_t servo_closed_ms;
+
+static void servo_set_angle(uint8_t angle_deg) {
+    if (angle_deg > SERVO_MAX_ANGLE) {
+        angle_deg = SERVO_MAX_ANGLE;
+    }
+    const uint16_t ticks = (uint16_t)(SERVO_MIN_TICKS +
+        ((uint32_t)(SERVO_MAX_TICKS - SERVO_MIN_TICKS) * angle_deg +
+         SERVO_MAX_ANGLE / 2U) / SERVO_MAX_ANGLE);
+    // Output is HIGH for OCR1A + 1 ticks. 16-bit register, write atomically.
+    ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+        OCR1A = ticks - 1U;
+    }
+}
+
+static void servo_init(void) {
+    PORTB &= (uint8_t)~_BV(PB1);
+    DDRB |= _BV(PB1);
+    ICR1 = SERVO_PERIOD_TICKS - 1U;
+    servo_set_angle(SERVO_CLOSED_DEG);  // Start closed before pulses begin.
+    TCCR1A = _BV(COM1A1) | _BV(WGM11);
+    TCCR1B = _BV(WGM13) | _BV(WGM12) | _BV(CS11);
+    servo_is_open = false;
+    servo_settling = false;
+}
+
+static void servo_close(uint32_t now) {
+    servo_set_angle(SERVO_CLOSED_DEG);
+    if (servo_is_open) {
+        servo_is_open = false;
+        servo_settling = true;
+        servo_closed_ms = now;
+        uart_print("# Servo closed; flour settling\r\n");
+    }
+}
+
+// True once the servo is closed and the post-pour settle time has passed.
+static bool servo_settled(void) {
+    return !servo_is_open && !servo_settling;
+}
+
+// Opens immediately. hold_ms = 0 stays open until servo_close() is called;
+// otherwise servo_update() closes it automatically after hold_ms.
+static void servo_open(uint32_t now, uint32_t hold_ms) {
+    servo_set_angle(SERVO_OPEN_DEG);
+    servo_opened_ms = now;
+    servo_hold_ms = hold_ms;
+    if (!servo_is_open) {
+        servo_is_open = true;
+        uart_print("# Servo open\r\n");
+    }
+}
+
+// Call every main-loop pass. Non-blocking; sensors and display keep running.
+static void servo_update(uint32_t now) {
+    if (servo_is_open && servo_hold_ms != 0U &&
+        (uint32_t)(now - servo_opened_ms) >= servo_hold_ms) {
+        servo_close(now);
+    }
+    if (servo_settling &&
+        (uint32_t)(now - servo_closed_ms) >= SERVO_SETTLE_MS) {
+        servo_settling = false;
+        uart_print("# Flour settled; measuring baseline\r\n");
+    }
+}
+
 // Original TWI0/VL53L4CD logic, plus attributed vendor register data.
 #include "vl53l4cd_baremetal.h"
 
 // Original register-level SPI0 and ST7735R implementation.
 // Protocol reference: https://www.adafruit.com/datasheets/ST7735R_V0.2.pdf
-// CS=PB2, D/C=PB0, RESET=PB1, MOSI=PB3, SCK=PB5, LITE=PD6.
+// CS=PB2, D/C=PB0, RESET=PD4, MOSI=PB3, SCK=PB5, LITE=PD6.
+// RESET moved from PB1 to PD4 so PB1 (OC1A) can drive the servo.
 // Portrait 128x160. Some panel revisions need different offsets/color order.
 #define TFT_X_OFFSET 0U
 #define TFT_Y_OFFSET 0U
@@ -454,17 +542,18 @@ static void tft_line(uint8_t y, const char *text, uint16_t foreground) {
 }
 
 static void tft_init(void) {
-    // Set CS and reset idle HIGH before enabling their outputs.
-    PORTB |= _BV(PB2) | _BV(PB1);
-    DDRB |= _BV(PB0) | _BV(PB1) | _BV(PB2) | _BV(PB3) | _BV(PB5);
-    DDRD |= _BV(PD6);
+    // Set CS (PB2) and reset (PD4) idle HIGH before enabling their outputs.
+    PORTB |= _BV(PB2);
+    PORTD |= _BV(PD4);
+    DDRB |= _BV(PB0) | _BV(PB2) | _BV(PB3) | _BV(PB5);
+    DDRD |= _BV(PD4) | _BV(PD6);
     PORTD &= (uint8_t)~_BV(PD6);  // Backlight off while clearing panel.
     // SPI0 master, mode 0, MSB first, F_CPU/4 = 4 MHz.
     SPCR0 = _BV(SPE) | _BV(MSTR);
     SPSR0 = 0;
-    PORTB &= (uint8_t)~_BV(PB1);
+    PORTD &= (uint8_t)~_BV(PD4);
     _delay_ms(20);
-    PORTB |= _BV(PB1);
+    PORTD |= _BV(PD4);
     _delay_ms(120);
     tft_command(0x01);  // Software reset, reload panel's factory defaults.
     tft_end();
@@ -867,8 +956,13 @@ static void display_update(uint32_t now) {
     }
 
     const char *warning = "";
+    uint16_t warning_color = TFT_RED;
     if (heater_fault) {
         warning = "HEATER FAULT";
+    } else if (!baseline_valid && !servo_settled()) {
+        // Expected pause after a feeding; distance is not being read yet.
+        warning = "ADDING FLOUR";
+        warning_color = TFT_YELLOW;
     } else if (SENSOR_TO_JAR_BOTTOM_CENTI_CM == 0UL ||
                (display_distance_valid && !rise_percent_valid &&
                 (baseline_valid ||
@@ -877,7 +971,7 @@ static void display_update(uint32_t now) {
     } else if (!display_distance_valid) {
         warning = "CHECK JAR SENSOR";
     }
-    tft_line(145U, warning, TFT_RED);
+    tft_line(145U, warning, warning_color);
 }
 
 static void display_feeding_in_progress(void) {
@@ -1026,6 +1120,7 @@ int main(void) {
     DDRC |= _BV(PC3);
     heater_init();
     heater_set_pwm(0U);
+    servo_init();  // Drive the servo to its closed position right away.
     if (LCD_TEST_ONLY) {
         lcd_test_run();
     }
@@ -1045,7 +1140,8 @@ int main(void) {
     sei();
     tft_init();
 
-    uart_print("VL53L4CD I2C: SDA PC4, SCL PC5; LED PD2; button PD3\r\n");
+    uart_print("VL53L4CD I2C: SDA PC4, SCL PC5; LED PD2; button PD3; "
+               "servo PB1; TFT RST PD4\r\n");
     uart_print("elapsed_ms,distance_cm,temperature_c,distance_change_cm,distance_rate_cm_per_min,"
                "heater_duty_pct,heater_fault,baseline_distance_cm,rise_cm,since_feeding_ms,feeding_count,rise_percent,starter_state\r\n");
 
@@ -1075,10 +1171,13 @@ int main(void) {
             have_previous_distance = false;
             heater_set_pwm(0U);
             heater_restart_pending = true;
+            // Water is in; drop the flour. servo_update() closes it later.
+            servo_open(feeding_started_ms, SERVO_OPEN_HOLD_MS);
             display_reset_after_feeding();
-            // Hold after replacing the jar. Five valid scheduled batches
-            // establish a robust new baseline before rise/state are displayed.
-            take_and_print_sample(feeding_started_ms, true, true);
+            // Temperature only for now. Distance sampling, and so the
+            // five-batch baseline, waits until the servo has closed and the
+            // flour has settled (see the main-loop gate below).
+            take_and_print_sample(feeding_started_ms, false, true);
             const uint32_t resumed_ms = millis_now();
             last_distance_ms = resumed_ms;
             last_temperature_ms = resumed_ms;
@@ -1092,6 +1191,7 @@ int main(void) {
             display_feeding_in_progress();
             uart_print("# Feeding in progress; readings paused; heater off\r\n");
         }
+        servo_update(millis_now());
         if (feeding_in_progress) {
             // The timer ISR still processes the button. Sensor reads,
             // heating, reminders and dashboard refresh wait for a long press.
@@ -1110,7 +1210,14 @@ int main(void) {
         // Baseline acquisition stays quick even outside video-test mode.
         const uint32_t distance_interval_ms =
             baseline_valid ? DISTANCE_INTERVAL_MS : 500UL;
-        const bool sample_distance =
+        // Hold off a new baseline while flour is pouring or settling.
+        // Keep the schedule current so sampling resumes at the normal pace
+        // instead of firing a burst of catch-up readings.
+        const bool distance_allowed = baseline_valid || servo_settled();
+        if (!distance_allowed) {
+            last_distance_ms = now;
+        }
+        const bool sample_distance = distance_allowed &&
             (uint32_t)(now - last_distance_ms) >= distance_interval_ms;
         if (sample_temperature || sample_distance) {
             if (sample_temperature) {
