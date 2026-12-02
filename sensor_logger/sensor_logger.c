@@ -315,90 +315,182 @@ static void heater_update(float dt_seconds) {
     heater_set_pwm((uint8_t)(duty * 255.0f + 0.5f));
 }
 
-// MG996R servo on PB1 (OC1A), powered from a separate 5 V supply with a
-// shared ground. Timer1 fast PWM mode 14 at F_CPU/8 = 2 MHz (0.5 us ticks),
-// TOP = ICR1 = 39999 gives a 20 ms (50 Hz) frame. The hardware generates
-// every pulse; changing position is a single OCR1A write.
-#define SERVO_PERIOD_TICKS 40000U
-#define SERVO_MIN_TICKS 2000U  // Pulse width at 0 degrees (1.0 ms).
-#define SERVO_MAX_TICKS 4000U  // Pulse width at 180 degrees (2.0 ms).
-#define SERVO_MAX_ANGLE 180U
-#define SERVO_CLOSED_DEG 0U
-#define SERVO_OPEN_DEG 90U
-// Flour dispenser. A long button press (user has added water) opens the
-// servo to drop flour, holds for SERVO_OPEN_HOLD_MS, then closes by itself.
-#define SERVO_OPEN_HOLD_MS 3000UL
-// After closing, wait this long for flour to land before measuring a new
-// baseline, so the baseline includes the flour and is not taken mid-pour.
+// Continuous-rotation (360 degree) MG996R on PB1 (OC1A), powered from a
+// separate 5 V supply with a shared ground. A continuous servo has no
+// position feedback: the pulse width sets speed and direction, not angle.
+//   STOP_US = stand still, < STOP_US spins one way, > STOP_US the other.
+// "Open" is a timed forward spin, "close" is a timed spin back.
+// Timer1 fast PWM mode 14 at F_CPU/8 = 2 MHz (0.5 us ticks), TOP = ICR1 =
+// 39999 gives a 20 ms (50 Hz) frame. The hardware generates every pulse.
+#define STOP_US 1500U   // Pulse at which the servo stands still.
+#define FWD_US 1300U    // Pulse for the forward (open) spin.
+#define BACK_US 1700U   // Pulse for the back (close) spin.
+#define FWD_MS 450U     // Forward spin time.
+#define BACK_MS 450U    // Back spin time, returning to the start.
+#define HOLD_MS 3000U   // Time stopped at the open position.
+#define STOP_PULSES_OFF 0  // 0 = stop with STOP_US, 1 = stop by sending no pulses.
+// After the cycle ends, wait this long for flour to land before measuring a
+// new baseline, so the baseline includes the flour and is not taken mid-pour.
 #define SERVO_SETTLE_MS 3000UL
 
-static bool servo_is_open;
+#define SERVO_PERIOD_TICKS 40000U
+// Hard limits for any pulse (0.5-2.5 ms).
+#define SERVO_ABS_MIN_TICKS 1000U
+#define SERVO_ABS_MAX_TICKS 5000U
+
+typedef enum {
+    SERVO_IDLE,
+    SERVO_FWD,
+    SERVO_HOLD,
+    SERVO_BACK
+} ServoPhase;
+
+static bool servo_output_on;
+static ServoPhase servo_phase;
+static uint32_t servo_phase_start_ms;
+static uint32_t servo_phase_len_ms;
 static bool servo_settling;
-static uint32_t servo_opened_ms;
-static uint32_t servo_hold_ms;
-static uint32_t servo_closed_ms;
+static uint32_t servo_cycle_end_ms;
 
-static void servo_set_angle(uint8_t angle_deg) {
-    if (angle_deg > SERVO_MAX_ANGLE) {
-        angle_deg = SERVO_MAX_ANGLE;
-    }
-    const uint16_t ticks = (uint16_t)(SERVO_MIN_TICKS +
-        ((uint32_t)(SERVO_MAX_TICKS - SERVO_MIN_TICKS) * angle_deg +
-         SERVO_MAX_ANGLE / 2U) / SERVO_MAX_ANGLE);
-    // Output is HIGH for OCR1A + 1 ticks. 16-bit register, write atomically.
-    ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-        OCR1A = ticks - 1U;
-    }
-}
-
-static void servo_init(void) {
+static void servo_init(uint16_t ticks) {
+    // Hold PB1 LOW. While the timer is disconnected from the pin, the pin
+    // stays LOW, which means "no pulses".
     PORTB &= (uint8_t)~_BV(PB1);
     DDRB |= _BV(PB1);
-    ICR1 = SERVO_PERIOD_TICKS - 1U;
-    servo_set_angle(SERVO_CLOSED_DEG);  // Start closed before pulses begin.
+    // Timer1 fast PWM mode 14: TOP = ICR1.
+    // COM1A1: clear OC1A on compare match, set at BOTTOM (non-inverting).
+    // CS11: prescaler 8.
+    ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+        ICR1 = SERVO_PERIOD_TICKS - 1U;
+        OCR1A = ticks - 1U;
+    }
     TCCR1A = _BV(COM1A1) | _BV(WGM11);
     TCCR1B = _BV(WGM13) | _BV(WGM12) | _BV(CS11);
-    servo_is_open = false;
+    servo_output_on = true;
+    servo_phase = SERVO_IDLE;
     servo_settling = false;
 }
 
-static void servo_close(uint32_t now) {
-    servo_set_angle(SERVO_CLOSED_DEG);
-    if (servo_is_open) {
-        servo_is_open = false;
-        servo_settling = true;
-        servo_closed_ms = now;
-        uart_print("# Servo closed; flour settling\r\n");
+// Sets the pulse width, clamped to the hard limits. Takes effect on the
+// next 20 ms period. Returns the pulse width actually written, in ticks.
+static uint16_t servo_set_ticks(uint16_t ticks) {
+    if (ticks < SERVO_ABS_MIN_TICKS) {
+        ticks = SERVO_ABS_MIN_TICKS;
+    } else if (ticks > SERVO_ABS_MAX_TICKS) {
+        ticks = SERVO_ABS_MAX_TICKS;
+    }
+    // Fast PWM output is HIGH for OCR1A + 1 ticks.
+    // OCR1A is a 16-bit register, so write it atomically.
+    ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+        OCR1A = ticks - 1U;
+    }
+    return ticks;
+}
+
+// Reads the pulse width back out of OCR1A, in ticks. Not used by the logger;
+// kept from servo_test.c for debugging.
+__attribute__((unused)) static uint16_t servo_get_ticks(void) {
+    uint16_t ocr;
+    ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+        ocr = OCR1A;
+    }
+    return (uint16_t)(ocr + 1U);
+}
+
+// Connects or disconnects the timer from PB1. Switches only between the end
+// of one pulse and the start of the next, so the servo never sees a pulse
+// that was cut short. Can block for up to one period (20 ms).
+static void servo_output(bool on) {
+    if (on == servo_output_on) {
+        return;
+    }
+    TIFR1 = _BV(OCF1A);  // Writing 1 clears the flag.
+    while ((TIFR1 & _BV(OCF1A)) == 0U) {
+    }
+    if (on) {
+        TCCR1A |= _BV(COM1A1);
+    } else {
+        TCCR1A &= (uint8_t)~_BV(COM1A1);
+    }
+    servo_output_on = on;
+}
+
+static void servo_spin(uint16_t us) {
+    servo_set_ticks((uint16_t)(us * 2U));
+    servo_output(true);
+}
+
+static void servo_stop(void) {
+    if (STOP_PULSES_OFF) {
+        servo_output(false);
+    } else {
+        servo_spin(STOP_US);
     }
 }
 
-// True once the servo is closed and the post-pour settle time has passed.
+static void servo_enter_phase(ServoPhase phase, uint32_t now) {
+    servo_phase = phase;
+    servo_phase_start_ms = now;
+    switch (phase) {
+        case SERVO_FWD:
+            servo_spin(FWD_US);
+            servo_phase_len_ms = FWD_MS;
+            break;
+        case SERVO_HOLD:
+            servo_stop();
+            servo_phase_len_ms = HOLD_MS;
+            break;
+        case SERVO_BACK:
+            servo_spin(BACK_US);
+            servo_phase_len_ms = BACK_MS;
+            break;
+        default:
+            servo_phase = SERVO_IDLE;
+            servo_stop();
+            servo_phase_len_ms = 0U;
+            break;
+    }
+}
+
+// Starts one open/hold/close cycle. Ignored if a cycle is already running.
+static void servo_start_cycle(void) {
+    if (servo_phase != SERVO_IDLE) {
+        return;
+    }
+    servo_settling = false;
+    servo_enter_phase(SERVO_FWD, millis_now());
+}
+
+// True once no cycle is running and the post-pour settle time has passed.
 static bool servo_settled(void) {
-    return !servo_is_open && !servo_settling;
+    return servo_phase == SERVO_IDLE && !servo_settling;
 }
 
-// Opens immediately. hold_ms = 0 stays open until servo_close() is called;
-// otherwise servo_update() closes it automatically after hold_ms.
-static void servo_open(uint32_t now, uint32_t hold_ms) {
-    servo_set_angle(SERVO_OPEN_DEG);
-    servo_opened_ms = now;
-    servo_hold_ms = hold_ms;
-    if (!servo_is_open) {
-        servo_is_open = true;
-        uart_print("# Servo open\r\n");
-    }
-}
-
-// Call every main-loop pass. Non-blocking; sensors and display keep running.
+// Call every main-loop pass. Non-blocking: advances the cycle by comparing
+// elapsed time to the current phase length.
 static void servo_update(uint32_t now) {
-    if (servo_is_open && servo_hold_ms != 0U &&
-        (uint32_t)(now - servo_opened_ms) >= servo_hold_ms) {
-        servo_close(now);
+    if (servo_phase == SERVO_IDLE) {
+        if (servo_settling &&
+            (uint32_t)(now - servo_cycle_end_ms) >= SERVO_SETTLE_MS) {
+            servo_settling = false;
+        }
+        return;
     }
-    if (servo_settling &&
-        (uint32_t)(now - servo_closed_ms) >= SERVO_SETTLE_MS) {
-        servo_settling = false;
-        uart_print("# Flour settled; measuring baseline\r\n");
+    if ((uint32_t)(now - servo_phase_start_ms) < servo_phase_len_ms) {
+        return;
+    }
+    switch (servo_phase) {
+        case SERVO_FWD:
+            servo_enter_phase(SERVO_HOLD, now);
+            break;
+        case SERVO_HOLD:
+            servo_enter_phase(SERVO_BACK, now);
+            break;
+        default:
+            servo_enter_phase(SERVO_IDLE, now);
+            servo_settling = true;
+            servo_cycle_end_ms = now;
+            break;
     }
 }
 
@@ -1120,7 +1212,7 @@ int main(void) {
     DDRC |= _BV(PC3);
     heater_init();
     heater_set_pwm(0U);
-    servo_init();  // Drive the servo to its closed position right away.
+    servo_init((uint16_t)(STOP_US * 2U));  // Stopped until a cycle starts.
     if (LCD_TEST_ONLY) {
         lcd_test_run();
     }
@@ -1171,8 +1263,8 @@ int main(void) {
             have_previous_distance = false;
             heater_set_pwm(0U);
             heater_restart_pending = true;
-            // Water is in; drop the flour. servo_update() closes it later.
-            servo_open(feeding_started_ms, SERVO_OPEN_HOLD_MS);
+            // Water is in; drop the flour. servo_update() runs the cycle.
+            servo_start_cycle();
             display_reset_after_feeding();
             // Temperature only for now. Distance sampling, and so the
             // five-batch baseline, waits until the servo has closed and the
