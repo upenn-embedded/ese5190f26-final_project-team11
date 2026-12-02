@@ -1,6 +1,21 @@
-// Standalone MG996R servo test for the ATmega328PB, 16 MHz.
-// Does not use the display, sensors or heater. Flash this on its own,
-// then flash sensor_logger.c again when finished.
+// Standalone continuous-rotation (360 degree) MG996R test for the
+// ATmega328PB, 16 MHz. Does not use the display, sensors or heater.
+// Flash this on its own, then flash sensor_logger.c again when finished.
+//
+// A continuous-rotation servo has no position sensor. The pulse width sets
+// speed and direction, not angle:
+//   ~1500 us  = stop
+//   < 1500 us = spin one way (faster the further from 1500)
+//   > 1500 us = spin the other way
+// So "turn 90 degrees" is done by spinning at a fixed speed for a fixed
+// time. The times below have to be tuned on the real hardware, and the
+// forward and back times usually differ a little.
+//
+// The motion cycle:
+//   FWD  - spin forward for FWD_MS     (about 90 degrees)
+//   HOLD - stop for HOLD_MS
+//   BACK - spin back for BACK_MS       (back to the start)
+//   REST - stop for REST_MS, then repeat (loop mode only)
 //
 // Wiring:
 //   Servo signal (yellow/orange) -> PB1 (OC1A, Arduino D9)
@@ -8,26 +23,31 @@
 //   Servo GND (brown)            -> external supply GND, tied to ATmega GND
 //   Bulk capacitor across the servo's + and GND, stripe to GND.
 //
-// Serial: 9600 baud, 8N1, TX on PD1 (TXD0), RX on PD0 (RXD0).
-// Open any serial terminal (PuTTY, Arduino Serial Monitor, VS Code Serial
-// Monitor, Tera Term) on the board's COM port at 9600 baud.
+// Serial: 9600 baud, 8N1, over the board's USB (mEDBG virtual COM port).
+// Keep D0/D1 free. In VS Code Serial Monitor use 9600 baud and CRLF.
 //
-// What the terminal shows:
-//   MOVE   - printed the moment a new position is commanded.
-//   status - printed every STATUS_INTERVAL_MS while holding a position.
-//   pulse=     the pulse width the code asked for.
-//   readback=  the value read back out of the OCR1A register, i.e. what the
-//              timer hardware is really generating. If these two ever
-//              differ, the driver has a bug.
+// The servo does not move at power-up. Type a command first.
 //
 // Commands (type, then press Enter):
-//   0-180    go to that angle and hold there (stops the automatic sweep)
-//   u<us>    send a raw pulse width in microseconds, e.g. u1500
-//   a        restart the automatic sweep
-//   s        turn the periodic status lines on or off
-//   h or ?   show the help text
+//   g          run one cycle: forward, hold, back, stop
+//   l          loop the cycle forever
+//   x          stop everything now
+//   j<ms>      jog forward for <ms>, e.g. j100 (to line up the start spot)
+//   k<ms>      jog back for <ms>
+//   u<us>      send a raw pulse until the next command, e.g. u1500
+//   n<us>      set the stop pulse          (STOP_US)
+//   f<us>      set the forward spin pulse  (FWD_US)
+//   b<us>      set the back spin pulse     (BACK_US)
+//   tf<ms>     set the forward spin time   (FWD_MS)
+//   tb<ms>     set the back spin time      (BACK_MS)
+//   th<ms>     set the hold time           (HOLD_MS)
+//   tr<ms>     set the rest time           (REST_MS)
+//   z          switch how "stop" is done (stop pulse or no pulses)
+//   p          print the settings as #define lines to paste in here
+//   s          status lines on/off
+//   h or ?     help
 // Keys that act immediately (no Enter):
-//   + / -    nudge 5 degrees, or 10 us after a u command
+//   + / -      jog forward / back by JOG_KEY_MS
 
 #ifndef F_CPU
 #define F_CPU 16000000UL
@@ -41,6 +61,23 @@
 #include <util/atomic.h>
 
 // ---------------------------------------------------------------------------
+// Settings. Tune these with the serial commands, then type p and paste the
+// printed lines over these so they stick after reflashing.
+// ---------------------------------------------------------------------------
+
+#define STOP_US 1500U   // Pulse at which the servo stands still.
+#define FWD_US 1300U    // Pulse for the forward spin.
+#define BACK_US 1700U   // Pulse for the back spin (other side of STOP_US).
+#define FWD_MS 1000U    // Forward spin time, about 90 degrees.
+#define BACK_MS 1000U   // Back spin time, back to the start.
+#define HOLD_MS 3000U   // Time stopped at the turned position.
+#define REST_MS 3000U   // Time stopped at the start before the next loop.
+#define STOP_PULSES_OFF 0  // 0 = stop with STOP_US, 1 = stop by sending no pulses.
+
+#define JOG_KEY_MS 50U
+#define STATUS_INTERVAL_MS 500U
+
+// ---------------------------------------------------------------------------
 // Servo driver: this section is intended to move into sensor_logger.c later.
 // ---------------------------------------------------------------------------
 
@@ -48,21 +85,15 @@
 // ICR1 = 39999 gives a 40000-tick (20 ms, 50 Hz) period.
 #define SERVO_PERIOD_TICKS 40000U
 
-// Pulse widths, in 0.5 us ticks, for 0 and 180 degrees.
-// Textbook servo range is 1.0-2.0 ms (2000-4000 ticks).
-// Many MG996R clones need about 0.5-2.5 ms (1000-5000 ticks) for a full sweep.
-// Adjust these until 0 and 35 degrees land where the wood should be.
-#define SERVO_MIN_TICKS 2000U  // Pulse width at 0 degrees (1.0 ms).
-#define SERVO_MAX_TICKS 4000U  // Pulse width at 180 degrees (2.0 ms).
-#define SERVO_MAX_ANGLE 180U
-
-// Hard limits for any pulse, including raw u<us> commands (0.5-2.5 ms).
-// Pulses outside this can drive the servo into its end stop and stall it.
+// Hard limits for any pulse (0.5-2.5 ms).
 #define SERVO_ABS_MIN_TICKS 1000U
 #define SERVO_ABS_MAX_TICKS 5000U
 
-static void servo_init(void) {
-    // Hold PB1 LOW until the timer takes over the pin.
+static bool servo_output_on;
+
+static void servo_init(uint16_t ticks) {
+    // Hold PB1 LOW. While the timer is disconnected from the pin, the pin
+    // stays LOW, which means "no pulses".
     PORTB &= (uint8_t)~_BV(PB1);
     DDRB |= _BV(PB1);
 
@@ -70,23 +101,14 @@ static void servo_init(void) {
     // COM1A1: clear OC1A on compare match, set at BOTTOM (non-inverting).
     // CS11: prescaler 8.
     ICR1 = SERVO_PERIOD_TICKS - 1U;
-    OCR1A = SERVO_MIN_TICKS - 1U;
+    OCR1A = ticks - 1U;
     TCCR1A = _BV(COM1A1) | _BV(WGM11);
     TCCR1B = _BV(WGM13) | _BV(WGM12) | _BV(CS11);
+    servo_output_on = true;
 }
 
-static uint16_t servo_angle_to_ticks(uint8_t angle_deg) {
-    if (angle_deg > SERVO_MAX_ANGLE) {
-        angle_deg = SERVO_MAX_ANGLE;
-    }
-    return (uint16_t)(SERVO_MIN_TICKS +
-        ((uint32_t)(SERVO_MAX_TICKS - SERVO_MIN_TICKS) * angle_deg +
-         SERVO_MAX_ANGLE / 2U) / SERVO_MAX_ANGLE);
-}
-
-// Sets the pulse width directly, clamped to the hard limits.
-// Returns immediately. The new pulse width takes effect on the next period.
-// Returns the pulse width actually written, in ticks.
+// Sets the pulse width, clamped to the hard limits. Takes effect on the
+// next 20 ms period. Returns the pulse width actually written, in ticks.
 static uint16_t servo_set_ticks(uint16_t ticks) {
     if (ticks < SERVO_ABS_MIN_TICKS) {
         ticks = SERVO_ABS_MIN_TICKS;
@@ -101,12 +123,7 @@ static uint16_t servo_set_ticks(uint16_t ticks) {
     return ticks;
 }
 
-static uint16_t servo_set_angle(uint8_t angle_deg) {
-    return servo_set_ticks(servo_angle_to_ticks(angle_deg));
-}
-
-// Reads the pulse width back out of OCR1A, in ticks. This is the value the
-// timer hardware is using (or will use from the start of the next period).
+// Reads the pulse width back out of OCR1A, in ticks.
 static uint16_t servo_get_ticks(void) {
     uint16_t ocr;
     ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
@@ -115,37 +132,59 @@ static uint16_t servo_get_ticks(void) {
     return (uint16_t)(ocr + 1U);
 }
 
+// Connects or disconnects the timer from PB1. Switches only between the end
+// of one pulse and the start of the next, so the servo never sees a pulse
+// that was cut short. Can block for up to one period (20 ms).
+static void servo_output(bool on) {
+    if (on == servo_output_on) {
+        return;
+    }
+    TIFR1 = _BV(OCF1A);  // Writing 1 clears the flag.
+    while ((TIFR1 & _BV(OCF1A)) == 0U) {
+    }
+    if (on) {
+        TCCR1A |= _BV(COM1A1);
+    } else {
+        TCCR1A &= (uint8_t)~_BV(COM1A1);
+    }
+    servo_output_on = on;
+}
+
 // ---------------------------------------------------------------------------
 // Test-only code below.
 // ---------------------------------------------------------------------------
 
-#define STATUS_INTERVAL_MS 500U
-#define NUDGE_DEG 5U
-#define NUDGE_TICKS 20U  // 10 us
-#define ANGLE_UNKNOWN 0xFFU  // Last command was a raw pulse, not an angle.
 #define LINE_MAX 12U
+#define SETTING_MAX_MS 60000U
 
-typedef struct {
-    uint8_t angle_deg;
-    uint16_t hold_ms;
-} ServoMove;
+typedef enum {
+    PHASE_IDLE,
+    PHASE_FWD,
+    PHASE_HOLD,
+    PHASE_BACK,
+    PHASE_REST,
+    PHASE_JOG,
+    PHASE_MANUAL,
+} Phase;
 
-// Starts at center, then 35, 0, 35, and repeats.
-static const ServoMove servo_test_moves[] = {
-    {90U, 2000U},
-    {35U, 2000U},
-    {0U, 2000U},
-    {35U, 2000U},
-};
-#define SERVO_TEST_MOVE_COUNT \
-    ((uint8_t)(sizeof(servo_test_moves) / sizeof(servo_test_moves[0])))
+// Live settings, changed by serial commands.
+static uint16_t stop_us = STOP_US;
+static uint16_t fwd_us = FWD_US;
+static uint16_t back_us = BACK_US;
+static uint16_t fwd_ms = FWD_MS;
+static uint16_t back_ms = BACK_MS;
+static uint16_t hold_ms = HOLD_MS;
+static uint16_t rest_ms = REST_MS;
+static bool stop_pulses_off = (STOP_PULSES_OFF != 0);
 
-// What is currently being commanded.
-static uint8_t cmd_angle = ANGLE_UNKNOWN;
+// What is happening right now.
+static Phase phase = PHASE_IDLE;
+static uint32_t phase_start_ms;
+static uint32_t phase_len_ms;
+static bool phase_timed;  // false = no end (IDLE, MANUAL).
 static uint16_t cmd_ticks;
-static bool auto_mode = true;
-static uint8_t move_index;
-static uint32_t move_start_ms;
+static bool looping;
+static uint32_t cycle_count;
 static bool status_on = true;
 
 // Line being typed in the terminal.
@@ -228,7 +267,7 @@ static void uart_print_u32(uint32_t value) {
     }
 }
 
-// Prints a tick count as microseconds, e.g. 2389 ticks -> "1194.5us".
+// Prints a tick count as microseconds, e.g. 2601 ticks -> "1300.5us".
 static void print_pulse_us(uint16_t ticks) {
     uart_print_u32(ticks / 2U);
     if ((ticks & 1U) != 0U) {
@@ -237,7 +276,7 @@ static void print_pulse_us(uint16_t ticks) {
     PRINT("us");
 }
 
-// Prints "[   12.345]" (seconds since reset).
+// Prints "[   12.345] " (seconds since reset).
 static void print_timestamp(uint32_t now_ms) {
     const uint32_t seconds = now_ms / 1000U;
     const uint16_t frac = (uint16_t)(now_ms % 1000U);
@@ -257,44 +296,60 @@ static void print_timestamp(uint32_t now_ms) {
     PRINT("] ");
 }
 
-// --- Reporting --------------------------------------------------------------
+static void print_phase_name(Phase p) {
+    switch (p) {
+    case PHASE_IDLE:   PRINT("STOPPED"); break;
+    case PHASE_FWD:    PRINT("FWD    "); break;
+    case PHASE_HOLD:   PRINT("HOLD   "); break;
+    case PHASE_BACK:   PRINT("BACK   "); break;
+    case PHASE_REST:   PRINT("REST   "); break;
+    case PHASE_JOG:    PRINT("JOG    "); break;
+    case PHASE_MANUAL: PRINT("MANUAL "); break;
+    }
+}
 
-// One line describing what is being commanded right now.
-// tag is a 6-character flash string, e.g. PSTR("MOVE  ").
-static void print_report(const char *tag) {
+static bool phase_is_cycle(Phase p) {
+    return p == PHASE_FWD || p == PHASE_HOLD ||
+           p == PHASE_BACK || p == PHASE_REST;
+}
+
+// One line describing what the servo is being told to do right now.
+static void print_report(void) {
     const uint32_t now = millis();
-    const uint16_t readback = servo_get_ticks();
 
     print_timestamp(now);
-    uart_print_P(tag);
-    PRINT(" angle=");
-    if (cmd_angle == ANGLE_UNKNOWN) {
-        PRINT("--");
+    print_phase_name(phase);
+    PRINT(" pulse=");
+    if (!servo_output_on) {
+        PRINT("OFF (no pulses)");
     } else {
-        uart_print_u32(cmd_angle);
+        const uint16_t readback = servo_get_ticks();
+        print_pulse_us(cmd_ticks);
+        PRINT("  readback=");
+        print_pulse_us(readback);
+        if (readback != cmd_ticks) {
+            PRINT(" MISMATCH!");
+        }
+        if (cmd_ticks == stop_us * 2U) {
+            PRINT(" (stop)");
+        } else if (cmd_ticks < stop_us * 2U) {
+            PRINT(" (spin <)");
+        } else {
+            PRINT(" (spin >)");
+        }
     }
-    PRINT(" deg  pulse=");
-    print_pulse_us(cmd_ticks);
-    PRINT(" (");
-    uart_print_u32(cmd_ticks);
-    PRINT(" ticks)  readback=");
-    print_pulse_us(readback);
-    if (readback != cmd_ticks) {
-        PRINT(" MISMATCH!");
+    if (phase_timed) {
+        const uint32_t elapsed = now - phase_start_ms;
+        PRINT("  ");
+        uart_print_u32(elapsed >= phase_len_ms ? 0U : phase_len_ms - elapsed);
+        PRINT("ms left");
     }
-
-    if (auto_mode) {
-        const uint32_t hold = servo_test_moves[move_index].hold_ms;
-        const uint32_t elapsed = now - move_start_ms;
-        PRINT("  AUTO step ");
-        uart_print_u32(move_index + 1U);
-        uart_putc('/');
-        uart_print_u32(SERVO_TEST_MOVE_COUNT);
-        PRINT(", next in ");
-        uart_print_u32(elapsed >= hold ? 0U : hold - elapsed);
-        PRINT("ms");
-    } else {
-        PRINT("  MANUAL (holding)");
+    if (phase_is_cycle(phase)) {
+        PRINT("  cycle ");
+        uart_print_u32(cycle_count);
+        if (looping) {
+            PRINT(" (loop)");
+        }
     }
     PRINT("\r\n");
 
@@ -305,68 +360,108 @@ static void print_report(const char *tag) {
     }
 }
 
+static void print_settings(void) {
+    PRINT("\r\n// Paste these over the settings at the top of the file:\r\n");
+    PRINT("#define STOP_US ");  uart_print_u32(stop_us);  PRINT("U\r\n");
+    PRINT("#define FWD_US ");   uart_print_u32(fwd_us);   PRINT("U\r\n");
+    PRINT("#define BACK_US ");  uart_print_u32(back_us);  PRINT("U\r\n");
+    PRINT("#define FWD_MS ");   uart_print_u32(fwd_ms);   PRINT("U\r\n");
+    PRINT("#define BACK_MS ");  uart_print_u32(back_ms);  PRINT("U\r\n");
+    PRINT("#define HOLD_MS ");  uart_print_u32(hold_ms);  PRINT("U\r\n");
+    PRINT("#define REST_MS ");  uart_print_u32(rest_ms);  PRINT("U\r\n");
+    PRINT("#define STOP_PULSES_OFF ");
+    uart_putc(stop_pulses_off ? '1' : '0');
+    PRINT("\r\n\r\n");
+}
+
 static void print_help(void) {
-    PRINT("\r\nMG996R servo test: signal on PB1 (D9), 50 Hz\r\n");
-    PRINT("Timer1: ICR1=");
-    uart_print_u32(ICR1);
-    PRINT(" -> period ");
-    print_pulse_us((uint16_t)(ICR1 + 1U));
-    PRINT(", 0.5us per tick\r\n");
-    PRINT("Angle map: 0 deg = ");
-    print_pulse_us(SERVO_MIN_TICKS);
-    PRINT(", 180 deg = ");
-    print_pulse_us(SERVO_MAX_TICKS);
-    PRINT("\r\nRaw pulse limits: ");
-    print_pulse_us(SERVO_ABS_MIN_TICKS);
-    PRINT(" to ");
-    print_pulse_us(SERVO_ABS_MAX_TICKS);
-    PRINT("\r\nCommands (press Enter after each):\r\n");
-    PRINT("  0-180   go to that angle and hold\r\n");
-    PRINT("  u<us>   send a raw pulse width, e.g. u1500\r\n");
-    PRINT("  a       restart the automatic sweep\r\n");
-    PRINT("  s       status lines on/off\r\n");
-    PRINT("  h or ?  show this help\r\n");
-    PRINT("Keys that act immediately (no Enter):\r\n");
-    PRINT("  + / -   nudge 5 deg, or 10us after a u command\r\n\r\n");
+    PRINT("\r\nContinuous servo test: signal on PB1 (D9), 50 Hz\r\n");
+    PRINT("Servo is stopped. Nothing moves until you send a command.\r\n");
+    PRINT("  g        run one cycle (forward, hold, back)\r\n");
+    PRINT("  l        loop the cycle\r\n");
+    PRINT("  x        stop now\r\n");
+    PRINT("  j<ms>    jog forward, e.g. j100\r\n");
+    PRINT("  k<ms>    jog back\r\n");
+    PRINT("  u<us>    raw pulse until next command, e.g. u1500\r\n");
+    PRINT("  n<us>    set stop pulse        f<us>  forward pulse\r\n");
+    PRINT("  b<us>    set back pulse\r\n");
+    PRINT("  tf<ms>   forward time   tb<ms> back time\r\n");
+    PRINT("  th<ms>   hold time      tr<ms> rest time\r\n");
+    PRINT("  z        switch stop method (stop pulse / no pulses)\r\n");
+    PRINT("  p        print settings     s  status on/off\r\n");
+    PRINT("  + / -    jog forward / back a little (no Enter)\r\n");
+    print_settings();
 }
 
-// --- Commanding the servo ---------------------------------------------------
+// --- Motion -----------------------------------------------------------------
 
-static void command_angle(uint8_t angle_deg) {
-    cmd_angle = angle_deg;
-    cmd_ticks = servo_set_angle(angle_deg);
+static void output_spin(uint16_t us) {
+    cmd_ticks = servo_set_ticks((uint16_t)(us * 2U));
+    servo_output(true);
 }
 
-static void command_ticks(uint16_t ticks) {
-    cmd_angle = ANGLE_UNKNOWN;
-    cmd_ticks = servo_set_ticks(ticks);
-}
-
-static void auto_start_move(uint8_t index) {
-    move_index = index;
-    move_start_ms = millis();
-    command_angle(servo_test_moves[index].angle_deg);
-    print_report(PSTR("MOVE  "));
-}
-
-static void nudge(bool up) {
-    auto_mode = false;
-    if (cmd_angle != ANGLE_UNKNOWN) {
-        uint8_t angle = cmd_angle;
-        if (up) {
-            angle = (angle > SERVO_MAX_ANGLE - NUDGE_DEG)
-                ? (uint8_t)SERVO_MAX_ANGLE : (uint8_t)(angle + NUDGE_DEG);
-        } else {
-            angle = (angle < NUDGE_DEG) ? 0U : (uint8_t)(angle - NUDGE_DEG);
-        }
-        command_angle(angle);
+static void output_stop(void) {
+    if (stop_pulses_off) {
+        servo_output(false);
     } else {
-        // servo_set_ticks() clamps to the hard limits.
-        command_ticks(up ? (uint16_t)(cmd_ticks + NUDGE_TICKS)
-                         : (uint16_t)(cmd_ticks - NUDGE_TICKS));
+        output_spin(stop_us);
     }
-    print_report(PSTR("NUDGE "));
 }
+
+static void enter_phase(Phase p) {
+    phase = p;
+    switch (p) {
+    case PHASE_FWD:
+        ++cycle_count;
+        output_spin(fwd_us);
+        phase_len_ms = fwd_ms;
+        break;
+    case PHASE_HOLD:
+        output_stop();
+        phase_len_ms = hold_ms;
+        break;
+    case PHASE_BACK:
+        output_spin(back_us);
+        phase_len_ms = back_ms;
+        break;
+    case PHASE_REST:
+        output_stop();
+        phase_len_ms = rest_ms;
+        break;
+    case PHASE_IDLE:
+    default:
+        phase = PHASE_IDLE;
+        output_stop();
+        phase_len_ms = 0U;
+        break;
+    }
+    phase_timed = (phase != PHASE_IDLE);
+    phase_start_ms = millis();
+    print_report();
+}
+
+static void start_jog(uint16_t us, uint16_t ms) {
+    looping = false;
+    phase = PHASE_JOG;
+    output_spin(us);
+    phase_len_ms = ms;
+    phase_timed = true;
+    phase_start_ms = millis();
+    print_report();
+}
+
+// Called when the current phase's time is up.
+static void next_phase(void) {
+    switch (phase) {
+    case PHASE_FWD:  enter_phase(PHASE_HOLD); break;
+    case PHASE_HOLD: enter_phase(PHASE_BACK); break;
+    case PHASE_BACK: enter_phase(looping ? PHASE_REST : PHASE_IDLE); break;
+    case PHASE_REST: enter_phase(PHASE_FWD); break;
+    default:         enter_phase(PHASE_IDLE); break;
+    }
+}
+
+// --- Commands ---------------------------------------------------------------
 
 // Parses a plain decimal number of up to 5 digits. Returns false if the text
 // is empty or contains anything other than digits.
@@ -385,48 +480,115 @@ static bool parse_uint(const char *text, uint32_t *out) {
     return digits > 0U;
 }
 
-static void handle_line(const char *line) {
+static bool parse_pulse(const char *text, uint16_t *us) {
+    const uint32_t min_us = SERVO_ABS_MIN_TICKS / 2U;
+    const uint32_t max_us = SERVO_ABS_MAX_TICKS / 2U;
     uint32_t value;
-    const char first = line[0];
+    if (!parse_uint(text, &value) || value < min_us || value > max_us) {
+        PRINT("Pulse must be ");
+        uart_print_u32(min_us);
+        PRINT(" to ");
+        uart_print_u32(max_us);
+        PRINT(" (microseconds).\r\n");
+        return false;
+    }
+    *us = (uint16_t)value;
+    return true;
+}
 
-    if ((first == 'a' || first == 'A') && line[1] == '\0') {
-        auto_mode = true;
-        PRINT("Automatic sweep restarted.\r\n");
-        auto_start_move(0U);
-    } else if ((first == 's' || first == 'S') && line[1] == '\0') {
+static bool parse_ms(const char *text, uint16_t *ms) {
+    uint32_t value;
+    if (!parse_uint(text, &value) || value > SETTING_MAX_MS) {
+        PRINT("Time must be 0 to ");
+        uart_print_u32(SETTING_MAX_MS);
+        PRINT(" (milliseconds).\r\n");
+        return false;
+    }
+    *ms = (uint16_t)value;
+    return true;
+}
+
+static void confirm_setting(void) {
+    PRINT("OK. Applies from the next move.\r\n");
+}
+
+static void handle_line(const char *line) {
+    const char c0 = line[0];
+    const char c1 = line[1];
+    const bool single = (c1 == '\0');
+    uint16_t value;
+
+    if (c0 == 'g' && single) {
+        looping = false;
+        cycle_count = 0U;
+        enter_phase(PHASE_FWD);
+    } else if (c0 == 'l' && single) {
+        looping = true;
+        cycle_count = 0U;
+        enter_phase(PHASE_FWD);
+    } else if (c0 == 'x' && single) {
+        looping = false;
+        enter_phase(PHASE_IDLE);
+    } else if (c0 == 'j' || c0 == 'k') {
+        if (parse_ms(&line[1], &value)) {
+            start_jog(c0 == 'j' ? fwd_us : back_us, value);
+        }
+    } else if (c0 == 'u') {
+        if (parse_pulse(&line[1], &value)) {
+            looping = false;
+            phase = PHASE_MANUAL;
+            phase_len_ms = 0U;
+            phase_timed = false;
+            output_spin(value);
+            print_report();
+        }
+    } else if (c0 == 'n') {
+        if (parse_pulse(&line[1], &value)) {
+            stop_us = value;
+            confirm_setting();
+        }
+    } else if (c0 == 'f') {
+        if (parse_pulse(&line[1], &value)) {
+            fwd_us = value;
+            confirm_setting();
+        }
+    } else if (c0 == 'b') {
+        if (parse_pulse(&line[1], &value)) {
+            back_us = value;
+            confirm_setting();
+        }
+    } else if (c0 == 't' && (c1 == 'f' || c1 == 'b' || c1 == 'h' || c1 == 'r')) {
+        if (parse_ms(&line[2], &value)) {
+            switch (c1) {
+            case 'f': fwd_ms = value; break;
+            case 'b': back_ms = value; break;
+            case 'h': hold_ms = value; break;
+            default:  rest_ms = value; break;
+            }
+            confirm_setting();
+        }
+    } else if (c0 == 'z' && single) {
+        stop_pulses_off = !stop_pulses_off;
+        if (stop_pulses_off) {
+            PRINT("Stop method: no pulses.\r\n");
+        } else {
+            PRINT("Stop method: stop pulse (n setting).\r\n");
+        }
+        if (!phase_is_cycle(phase) && phase != PHASE_JOG &&
+            phase != PHASE_MANUAL) {
+            enter_phase(PHASE_IDLE);
+        }
+    } else if (c0 == 'p' && single) {
+        print_settings();
+    } else if (c0 == 's' && single) {
         status_on = !status_on;
         if (status_on) {
             PRINT("Status lines on.\r\n");
         } else {
-            PRINT("Status lines off (MOVE lines still print).\r\n");
+            PRINT("Status lines off.\r\n");
         }
-    } else if ((first == 'h' || first == 'H' || first == '?') &&
-               line[1] == '\0') {
+    } else if ((c0 == 'h' || c0 == '?') && single) {
         print_help();
-    } else if (first == 'u' || first == 'U') {
-        const uint32_t min_us = SERVO_ABS_MIN_TICKS / 2U;
-        const uint32_t max_us = SERVO_ABS_MAX_TICKS / 2U;
-        if (!parse_uint(&line[1], &value) || value < min_us || value > max_us) {
-            PRINT("Pulse must be u");
-            uart_print_u32(min_us);
-            PRINT(" to u");
-            uart_print_u32(max_us);
-            PRINT(" (microseconds).\r\n");
-            return;
-        }
-        auto_mode = false;
-        command_ticks((uint16_t)(value * 2U));
-        print_report(PSTR("MANUAL"));
-    } else if (parse_uint(line, &value)) {
-        if (value > SERVO_MAX_ANGLE) {
-            PRINT("Angle must be 0 to ");
-            uart_print_u32(SERVO_MAX_ANGLE);
-            PRINT(".\r\n");
-            return;
-        }
-        auto_mode = false;
-        command_angle((uint8_t)value);
-        print_report(PSTR("MANUAL"));
     } else {
         PRINT("Unknown command \"");
         uart_print(line);
@@ -438,6 +600,9 @@ static void handle_line(const char *line) {
 static void poll_input(void) {
     char c;
     while (uart_try_getc(&c)) {
+        if (c >= 'A' && c <= 'Z') {
+            c = (char)(c - 'A' + 'a');
+        }
         if (c == '\r' || c == '\n') {
             if (line_len > 0U) {
                 PRINT("\r\n");
@@ -452,7 +617,7 @@ static void poll_input(void) {
                 PRINT("\b \b");
             }
         } else if ((c == '+' || c == '-') && line_len == 0U) {
-            nudge(c == '+');
+            start_jog(c == '+' ? fwd_us : back_us, JOG_KEY_MS);
         } else if (c >= ' ' && c <= '~' && line_len < LINE_MAX) {
             if (line_len == 0U) {
                 PRINT("> ");
@@ -467,11 +632,12 @@ static void poll_input(void) {
 int main(void) {
     uart_init();
     millis_init();
-    servo_init();
+    servo_init((uint16_t)(STOP_US * 2U));
+    cmd_ticks = (uint16_t)(STOP_US * 2U);
     sei();
 
     print_help();
-    auto_start_move(0U);
+    enter_phase(PHASE_IDLE);
 
     uint32_t last_status_ms = millis();
 
@@ -480,18 +646,13 @@ int main(void) {
 
         const uint32_t now = millis();
 
-        if (auto_mode &&
-            now - move_start_ms >= servo_test_moves[move_index].hold_ms) {
-            uint8_t next = (uint8_t)(move_index + 1U);
-            if (next >= SERVO_TEST_MOVE_COUNT) {
-                next = 0U;
-            }
-            auto_start_move(next);
+        if (phase_timed && now - phase_start_ms >= phase_len_ms) {
+            next_phase();
             last_status_ms = millis();
-        } else if (status_on && line_len == 0U &&
+        } else if (status_on && line_len == 0U && phase != PHASE_IDLE &&
                    now - last_status_ms >= STATUS_INTERVAL_MS) {
             last_status_ms = now;
-            print_report(PSTR("status"));
+            print_report();
         }
     }
 }
