@@ -239,11 +239,6 @@ void setup() {
     server.onNotFound([]() { server.send(404, "text/plain", "Not found"); });
     server.begin();
 
-    if (camera_ready) {
-        last_capture_attempt_ms = millis();
-        delay(1000);
-        capture_snapshot();
-    }
 }
 
 void loop() {
@@ -267,11 +262,6 @@ void loop() {
     if (!connected && (uint32_t)(now - last_wifi_retry_ms) >= 15000UL) {
         last_wifi_retry_ms = now;
         WiFi.reconnect();
-    }
-    if (camera_ready &&
-        (uint32_t)(now - last_capture_attempt_ms) >= SNAPSHOT_INTERVAL_MS) {
-        last_capture_attempt_ms = now;
-        capture_snapshot();
     }
     if (!connected && (uint32_t)(now - last_wifi_retry_ms) >= 15000UL) {
     last_wifi_retry_ms = now;

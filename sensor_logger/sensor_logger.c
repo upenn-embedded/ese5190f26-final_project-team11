@@ -38,16 +38,10 @@
 #define HEATER_KI 0.0005f    // Duty fraction per degree C-second.
 #define HEATER_KD 0.10f      // Duty fraction per degree C/sec.
 
-// Set to 0 after bench testing to restore minute-scale operation.
-#define FAST_TEST_MODE 1
-#define DISPLAY_INTERVAL_MS 500UL
-#if FAST_TEST_MODE
-#define TEMPERATURE_INTERVAL_MS 3000UL
-#define DISTANCE_INTERVAL_MS 500UL
-#else
-#define TEMPERATURE_INTERVAL_MS 60000UL
-#define DISTANCE_INTERVAL_MS 300000UL
-#endif
+// Monitoring cadence; heater control independently remains at one second.
+#define DISPLAY_INTERVAL_MS 1000UL
+#define TEMPERATURE_INTERVAL_MS 10000UL
+#define DISTANCE_INTERVAL_MS 10000UL
 
 #define FIXED_RESISTOR_OHMS 10000.0f
 #define THERMISTOR_NOMINAL_OHMS 10000.0f
@@ -590,9 +584,10 @@ static void distance_filter_update(uint32_t distance_mm, uint32_t now) {
 }
 
 #define RISING_THRESHOLD_TENTHS_PERCENT 100L
-#define PEAK_MIN_TENTHS_PERCENT 900L  // 90% rise is approximately doubled.
+#define PEAK_MIN_TENTHS_PERCENT 1000L  // 100% rise doubles baseline height.
+#define PEAK_HOLD_MS 300000UL
+#define COLLAPSE_HOLD_MS 120000UL
 #define COLLAPSE_DROP_TENTHS_PERCENT 50L  // 5 percentage points below maximum.
-#define COLLAPSE_CONFIRM_SAMPLES 2U
 #define STARVING_RETURN_TENTHS_PERCENT 100L
 typedef enum {
     STARTER_FED,
@@ -606,7 +601,11 @@ static StarterState starter_state;
 static bool rise_percent_valid;
 static int32_t rise_tenths_percent;
 static int32_t peak_rise_tenths_percent;
-static uint8_t decline_samples;
+static bool peak_qualified;
+static bool peak_hold_active;
+static bool decline_hold_active;
+static uint32_t peak_hold_started_ms;
+static uint32_t decline_hold_started_ms;
 static bool peak_candidate_valid;
 static int32_t peak_candidate_tenths_percent;
 static uint32_t last_state_sample_ms;
@@ -657,10 +656,12 @@ static void starter_reset(void) {
     starter_state = STARTER_FED;
     rise_percent_valid = false;
     peak_rise_tenths_percent = 0;
-    decline_samples = 0U;
+    decline_hold_active = false;
+        peak_hold_active = false;
     peak_candidate_valid = false;
     state_has_sample = false;
     has_collapsed = false;
+    peak_qualified = false;
 }
 
 static void starter_measurement(uint32_t distance, uint32_t now) {
@@ -671,7 +672,8 @@ static void starter_measurement(uint32_t distance, uint32_t now) {
     const int32_t initial_height_q8_mm = jar_depth_q8_mm - baseline_distance_q8_mm;
     if (!baseline_valid || initial_height_q8_mm <= 0 ||
         distance * 10UL > SENSOR_TO_JAR_BOTTOM_CENTI_CM) {
-        decline_samples = 0U;
+        decline_hold_active = false;
+        peak_hold_active = false;
         peak_candidate_valid = false;
         state_has_sample = false;
         return;
@@ -692,7 +694,8 @@ static void starter_measurement(uint32_t distance, uint32_t now) {
     // Require confirmation from fresh readings after a measurement outage.
     if (!state_has_sample ||
         (uint32_t)(now - last_state_sample_ms) > 2UL * DISTANCE_INTERVAL_MS) {
-        decline_samples = 0U;
+        decline_hold_active = false;
+        peak_hold_active = false;
         peak_candidate_valid = false;
     }
     last_state_sample_ms = now;
@@ -714,18 +717,32 @@ static void starter_measurement(uint32_t distance, uint32_t now) {
     } else {
         peak_candidate_valid = false;
     }
-    const bool below_peak =
-        peak_rise_tenths_percent >= RISING_THRESHOLD_TENTHS_PERCENT &&
+    // Qualify doubling only after continuously valid readings for five minutes.
+    if (!peak_qualified) {
+        if (rise_tenths_percent >= PEAK_MIN_TENTHS_PERCENT) {
+            if (!peak_hold_active) {
+                peak_hold_active = true;
+                peak_hold_started_ms = now;
+            }
+            if ((uint32_t)(now - peak_hold_started_ms) >= PEAK_HOLD_MS) {
+                peak_qualified = true;
+            }
+        } else {
+            peak_hold_active = false;
+        }
+    }
+    const bool below_peak = peak_qualified &&
         peak_rise_tenths_percent - rise_tenths_percent >= COLLAPSE_DROP_TENTHS_PERCENT;
     if (below_peak) {
-        if (decline_samples < COLLAPSE_CONFIRM_SAMPLES) {
-            ++decline_samples;
+        if (!decline_hold_active) {
+            decline_hold_active = true;
+            decline_hold_started_ms = now;
         }
-        if (decline_samples >= COLLAPSE_CONFIRM_SAMPLES) {
+        if ((uint32_t)(now - decline_hold_started_ms) >= COLLAPSE_HOLD_MS) {
             has_collapsed = true;
         }
     } else {
-        decline_samples = 0U;
+        decline_hold_active = false;
     }
 
     // These are height-based estimates. Peak means approximately doubled.
@@ -735,7 +752,7 @@ static void starter_measurement(uint32_t distance, uint32_t now) {
             peak_rise_tenths_percent >= PEAK_MIN_TENTHS_PERCENT &&
             rise_tenths_percent <= STARVING_RETURN_TENTHS_PERCENT
                 ? STARTER_STARVING : STARTER_COLLAPSING;
-    } else if (peak_rise_tenths_percent >= PEAK_MIN_TENTHS_PERCENT) {
+    } else if (peak_qualified) {
         starter_state = STARTER_PEAKED;
     } else if (rise_tenths_percent >= RISING_THRESHOLD_TENTHS_PERCENT) {
         starter_state = STARTER_RISING;
@@ -783,11 +800,19 @@ static void display_toast(ToastMood mood) {
                     const bool eyes = art_y == 5U && (art_x == 3U || art_x == 8U);
                     const bool middle = art_x == 5U || art_x == 6U;
                     const bool corner = art_x == 4U || art_x == 7U;
-                    if (eyes ||
+                    const bool worried_brows = mood == TOAST_SAD &&
+                        ((art_y == 3U && (art_x == 4U || art_x == 7U)) ||
+                         (art_y == 4U && (art_x == 3U || art_x == 8U)));
+                    const bool tears = mood == TOAST_SAD && art_y == 6U &&
+                        (art_x == 3U || art_x == 8U);
+                    if (tears) {
+                        color = 0x05FFU;
+                    } else if (eyes || worried_brows ||
                         (mood == TOAST_HAPPY && ((art_y == 7U && corner) ||
                                                 (art_y == 8U && middle))) ||
                         (mood == TOAST_SAD && ((art_y == 7U && middle) ||
-                                              (art_y == 8U && corner))) ||
+                                              (art_y == 8U && corner) ||
+                                              (art_y == 9U && (art_x == 3U || art_x == 8U)))) ||
                         (mood == TOAST_NEUTRAL && art_y == 7U && middle)) {
                         color = face;
                     }
@@ -827,7 +852,7 @@ static void display_update(uint32_t now) {
                 break;
             case STARTER_STARVING:
                 status = "TIME TO FEED";
-                status_color = TFT_YELLOW;
+                status_color = TFT_RED;
                 mood = TOAST_SAD;
                 break;
         }
@@ -920,7 +945,8 @@ static void take_and_print_sample(uint32_t elapsed_ms, bool sample_distance,
         display_distance_valid = distance_valid;
         display_rate_valid = false;
         if (!distance_valid) {
-            decline_samples = 0U;
+            decline_hold_active = false;
+        peak_hold_active = false;
             peak_candidate_valid = false;
             state_has_sample = false;
         }
