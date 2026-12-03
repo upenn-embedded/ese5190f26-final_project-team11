@@ -309,12 +309,192 @@ static void heater_update(float dt_seconds) {
     heater_set_pwm((uint8_t)(duty * 255.0f + 0.5f));
 }
 
+// Continuous-rotation (360 degree) MG996R on PB1 (OC1A), powered from a
+// separate 5 V supply with a shared ground. A continuous servo has no
+// position feedback: the pulse width sets speed and direction, not angle.
+//   STOP_US = stand still, < STOP_US spins one way, > STOP_US the other.
+// "Open" is a timed forward spin, "close" is a timed spin back.
+// Timer1 fast PWM mode 14 at F_CPU/8 = 2 MHz (0.5 us ticks), TOP = ICR1 =
+// 39999 gives a 20 ms (50 Hz) frame. The hardware generates every pulse.
+#define STOP_US 1500U   // Pulse at which the servo stands still.
+#define FWD_US 1300U    // Pulse for the forward (open) spin.
+#define BACK_US 1700U   // Pulse for the back (close) spin.
+#define FWD_MS 450U     // Forward spin time.
+#define BACK_MS 450U    // Back spin time, returning to the start.
+#define HOLD_MS 3000U   // Time stopped at the open position.
+#define STOP_PULSES_OFF 0  // 0 = stop with STOP_US, 1 = stop by sending no pulses.
+// After the cycle ends, wait this long for flour to land before measuring a
+// new baseline, so the baseline includes the flour and is not taken mid-pour.
+#define SERVO_SETTLE_MS 3000UL
+
+#define SERVO_PERIOD_TICKS 40000U
+// Hard limits for any pulse (0.5-2.5 ms).
+#define SERVO_ABS_MIN_TICKS 1000U
+#define SERVO_ABS_MAX_TICKS 5000U
+
+typedef enum {
+    SERVO_IDLE,
+    SERVO_FWD,
+    SERVO_HOLD,
+    SERVO_BACK
+} ServoPhase;
+
+static bool servo_output_on;
+static ServoPhase servo_phase;
+static uint32_t servo_phase_start_ms;
+static uint32_t servo_phase_len_ms;
+static bool servo_settling;
+static uint32_t servo_cycle_end_ms;
+
+static void servo_init(uint16_t ticks) {
+    // Hold PB1 LOW. While the timer is disconnected from the pin, the pin
+    // stays LOW, which means "no pulses".
+    PORTB &= (uint8_t)~_BV(PB1);
+    DDRB |= _BV(PB1);
+    // Timer1 fast PWM mode 14: TOP = ICR1.
+    // COM1A1: clear OC1A on compare match, set at BOTTOM (non-inverting).
+    // CS11: prescaler 8.
+    ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+        ICR1 = SERVO_PERIOD_TICKS - 1U;
+        OCR1A = ticks - 1U;
+    }
+    TCCR1A = _BV(COM1A1) | _BV(WGM11);
+    TCCR1B = _BV(WGM13) | _BV(WGM12) | _BV(CS11);
+    servo_output_on = true;
+    servo_phase = SERVO_IDLE;
+    servo_settling = false;
+}
+
+// Sets the pulse width, clamped to the hard limits. Takes effect on the
+// next 20 ms period. Returns the pulse width actually written, in ticks.
+static uint16_t servo_set_ticks(uint16_t ticks) {
+    if (ticks < SERVO_ABS_MIN_TICKS) {
+        ticks = SERVO_ABS_MIN_TICKS;
+    } else if (ticks > SERVO_ABS_MAX_TICKS) {
+        ticks = SERVO_ABS_MAX_TICKS;
+    }
+    // Fast PWM output is HIGH for OCR1A + 1 ticks.
+    // OCR1A is a 16-bit register, so write it atomically.
+    ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+        OCR1A = ticks - 1U;
+    }
+    return ticks;
+}
+
+// Reads the pulse width back out of OCR1A, in ticks. Not used by the logger;
+// kept from servo_test.c for debugging.
+__attribute__((unused)) static uint16_t servo_get_ticks(void) {
+    uint16_t ocr;
+    ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+        ocr = OCR1A;
+    }
+    return (uint16_t)(ocr + 1U);
+}
+
+// Connects or disconnects the timer from PB1. Switches only between the end
+// of one pulse and the start of the next, so the servo never sees a pulse
+// that was cut short. Can block for up to one period (20 ms).
+static void servo_output(bool on) {
+    if (on == servo_output_on) {
+        return;
+    }
+    TIFR1 = _BV(OCF1A);  // Writing 1 clears the flag.
+    while ((TIFR1 & _BV(OCF1A)) == 0U) {
+    }
+    if (on) {
+        TCCR1A |= _BV(COM1A1);
+    } else {
+        TCCR1A &= (uint8_t)~_BV(COM1A1);
+    }
+    servo_output_on = on;
+}
+
+static void servo_spin(uint16_t us) {
+    servo_set_ticks((uint16_t)(us * 2U));
+    servo_output(true);
+}
+
+static void servo_stop(void) {
+    if (STOP_PULSES_OFF) {
+        servo_output(false);
+    } else {
+        servo_spin(STOP_US);
+    }
+}
+
+static void servo_enter_phase(ServoPhase phase, uint32_t now) {
+    servo_phase = phase;
+    servo_phase_start_ms = now;
+    switch (phase) {
+        case SERVO_FWD:
+            servo_spin(FWD_US);
+            servo_phase_len_ms = FWD_MS;
+            break;
+        case SERVO_HOLD:
+            servo_stop();
+            servo_phase_len_ms = HOLD_MS;
+            break;
+        case SERVO_BACK:
+            servo_spin(BACK_US);
+            servo_phase_len_ms = BACK_MS;
+            break;
+        default:
+            servo_phase = SERVO_IDLE;
+            servo_stop();
+            servo_phase_len_ms = 0U;
+            break;
+    }
+}
+
+// Starts one open/hold/close cycle. Ignored if a cycle is already running.
+static void servo_start_cycle(void) {
+    if (servo_phase != SERVO_IDLE) {
+        return;
+    }
+    servo_settling = false;
+    servo_enter_phase(SERVO_FWD, millis_now());
+}
+
+// True once no cycle is running and the post-pour settle time has passed.
+static bool servo_settled(void) {
+    return servo_phase == SERVO_IDLE && !servo_settling;
+}
+
+// Call every main-loop pass. Non-blocking: advances the cycle by comparing
+// elapsed time to the current phase length.
+static void servo_update(uint32_t now) {
+    if (servo_phase == SERVO_IDLE) {
+        if (servo_settling &&
+            (uint32_t)(now - servo_cycle_end_ms) >= SERVO_SETTLE_MS) {
+            servo_settling = false;
+        }
+        return;
+    }
+    if ((uint32_t)(now - servo_phase_start_ms) < servo_phase_len_ms) {
+        return;
+    }
+    switch (servo_phase) {
+        case SERVO_FWD:
+            servo_enter_phase(SERVO_HOLD, now);
+            break;
+        case SERVO_HOLD:
+            servo_enter_phase(SERVO_BACK, now);
+            break;
+        default:
+            servo_enter_phase(SERVO_IDLE, now);
+            servo_settling = true;
+            servo_cycle_end_ms = now;
+            break;
+    }
+}
+
 // Original TWI0/VL53L4CD logic, plus attributed vendor register data.
 #include "vl53l4cd_baremetal.h"
 
 // Original register-level SPI0 and ST7735R implementation.
 // Protocol reference: https://www.adafruit.com/datasheets/ST7735R_V0.2.pdf
-// CS=PB2, D/C=PB0, RESET=PB1, MOSI=PB3, SCK=PB5, LITE=PD6.
+// CS=PB2, D/C=PB0, RESET=PD4, MOSI=PB3, SCK=PB5, LITE=PD6.
+// RESET moved from PB1 to PD4 so PB1 (OC1A) can drive the servo.
 // Portrait 128x160. Some panel revisions need different offsets/color order.
 #define TFT_X_OFFSET 0U
 #define TFT_Y_OFFSET 0U
@@ -448,17 +628,18 @@ static void tft_line(uint8_t y, const char *text, uint16_t foreground) {
 }
 
 static void tft_init(void) {
-    // Set CS and reset idle HIGH before enabling their outputs.
-    PORTB |= _BV(PB2) | _BV(PB1);
-    DDRB |= _BV(PB0) | _BV(PB1) | _BV(PB2) | _BV(PB3) | _BV(PB5);
-    DDRD |= _BV(PD6);
+    // Set CS (PB2) and reset (PD4) idle HIGH before enabling their outputs.
+    PORTB |= _BV(PB2);
+    PORTD |= _BV(PD4);
+    DDRB |= _BV(PB0) | _BV(PB2) | _BV(PB3) | _BV(PB5);
+    DDRD |= _BV(PD4) | _BV(PD6);
     PORTD &= (uint8_t)~_BV(PD6);  // Backlight off while clearing panel.
     // SPI0 master, mode 0, MSB first, F_CPU/4 = 4 MHz.
     SPCR0 = _BV(SPE) | _BV(MSTR);
     SPSR0 = 0;
-    PORTB &= (uint8_t)~_BV(PB1);
+    PORTD &= (uint8_t)~_BV(PD4);
     _delay_ms(20);
-    PORTB |= _BV(PB1);
+    PORTD |= _BV(PD4);
     _delay_ms(120);
     tft_command(0x01);  // Software reset, reload panel's factory defaults.
     tft_end();
@@ -892,8 +1073,13 @@ static void display_update(uint32_t now) {
     }
 
     const char *warning = "";
+    uint16_t warning_color = TFT_RED;
     if (heater_fault) {
         warning = "HEATER FAULT";
+    } else if (!baseline_valid && !servo_settled()) {
+        // Expected pause after a feeding; distance is not being read yet.
+        warning = "ADDING FLOUR";
+        warning_color = TFT_YELLOW;
     } else if (SENSOR_TO_JAR_BOTTOM_CENTI_CM == 0UL ||
                (display_distance_valid && !rise_percent_valid &&
                 (baseline_valid ||
@@ -902,7 +1088,7 @@ static void display_update(uint32_t now) {
     } else if (!display_distance_valid) {
         warning = "CHECK JAR SENSOR";
     }
-    tft_line(145U, warning, TFT_RED);
+    tft_line(145U, warning, warning_color);
 }
 
 static void display_feeding_in_progress(void) {
@@ -1052,6 +1238,7 @@ int main(void) {
     DDRC |= _BV(PC3);
     heater_init();
     heater_set_pwm(0U);
+    servo_init((uint16_t)(STOP_US * 2U));  // Stopped until a cycle starts.
     if (LCD_TEST_ONLY) {
         lcd_test_run();
     }
@@ -1071,7 +1258,8 @@ int main(void) {
     sei();
     tft_init();
 
-    uart_print("VL53L4CD I2C: SDA PC4, SCL PC5; LED PD2; button PD3\r\n");
+    uart_print("VL53L4CD I2C: SDA PC4, SCL PC5; LED PD2; button PD3; "
+               "servo PB1; TFT RST PD4\r\n");
     uart_print("elapsed_ms,distance_cm,temperature_c,distance_change_cm,distance_rate_cm_per_min,"
                "heater_duty_pct,heater_fault,baseline_distance_cm,rise_cm,since_feeding_ms,feeding_count,rise_percent,starter_state\r\n");
 
@@ -1101,10 +1289,13 @@ int main(void) {
             have_previous_distance = false;
             heater_set_pwm(0U);
             heater_restart_pending = true;
+            // Water is in; drop the flour. servo_update() runs the cycle.
+            servo_start_cycle();
             display_reset_after_feeding();
-            // Hold after replacing the jar. Five valid scheduled batches
-            // establish a robust new baseline before rise/state are displayed.
-            take_and_print_sample(feeding_started_ms, true, true);
+            // Temperature only for now. Distance sampling, and so the
+            // five-batch baseline, waits until the servo has closed and the
+            // flour has settled (see the main-loop gate below).
+            take_and_print_sample(feeding_started_ms, false, true);
             const uint32_t resumed_ms = millis_now();
             last_distance_ms = resumed_ms;
             last_temperature_ms = resumed_ms;
@@ -1118,6 +1309,7 @@ int main(void) {
             display_feeding_in_progress();
             uart_print("# Feeding in progress; readings paused; heater off\r\n");
         }
+        servo_update(millis_now());
         if (feeding_in_progress) {
             // The timer ISR still processes the button. Sensor reads,
             // heating, reminders and dashboard refresh wait for a long press.
@@ -1136,7 +1328,14 @@ int main(void) {
         // Baseline acquisition stays quick even outside video-test mode.
         const uint32_t distance_interval_ms =
             baseline_valid ? DISTANCE_INTERVAL_MS : 500UL;
-        const bool sample_distance =
+        // Hold off a new baseline while flour is pouring or settling.
+        // Keep the schedule current so sampling resumes at the normal pace
+        // instead of firing a burst of catch-up readings.
+        const bool distance_allowed = baseline_valid || servo_settled();
+        if (!distance_allowed) {
+            last_distance_ms = now;
+        }
+        const bool sample_distance = distance_allowed &&
             (uint32_t)(now - last_distance_ms) >= distance_interval_ms;
         if (sample_temperature || sample_distance) {
             if (sample_temperature) {
