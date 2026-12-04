@@ -40,8 +40,8 @@
 
 // Monitoring cadence; heater control independently remains at one second.
 #define DISPLAY_INTERVAL_MS 1000UL
-#define TEMPERATURE_INTERVAL_MS 10000UL
-#define DISTANCE_INTERVAL_MS 10000UL
+#define TEMPERATURE_INTERVAL_MS 1000UL
+#define DISTANCE_INTERVAL_MS 500UL
 
 #define FIXED_RESISTOR_OHMS 10000.0f
 #define THERMISTOR_NOMINAL_OHMS 10000.0f
@@ -317,8 +317,8 @@ static void heater_update(float dt_seconds) {
 // Timer1 fast PWM mode 14 at F_CPU/8 = 2 MHz (0.5 us ticks), TOP = ICR1 =
 // 39999 gives a 20 ms (50 Hz) frame. The hardware generates every pulse.
 #define STOP_US 1500U   // Pulse at which the servo stands still.
-#define FWD_US 1300U    // Pulse for the forward (open) spin.
-#define BACK_US 1700U   // Pulse for the back (close) spin.
+#define FWD_US 1700U    // Pulse for the forward (open) spin.
+#define BACK_US 1300U   // Pulse for the back (close) spin.
 #define FWD_MS 450U     // Forward spin time.
 #define BACK_MS 450U    // Back spin time, returning to the start.
 #define HOLD_MS 3000U   // Time stopped at the open position.
@@ -766,8 +766,8 @@ static void distance_filter_update(uint32_t distance_mm, uint32_t now) {
 
 #define RISING_THRESHOLD_TENTHS_PERCENT 100L
 #define PEAK_MIN_TENTHS_PERCENT 1000L  // 100% rise doubles baseline height.
-#define PEAK_HOLD_MS 300000UL
-#define COLLAPSE_HOLD_MS 120000UL
+#define PEAK_HOLD_MS 10000UL  // Short confirmation for bench testing.
+#define COLLAPSE_HOLD_MS 5000UL  // Short confirmation for bench testing.
 #define COLLAPSE_DROP_TENTHS_PERCENT 50L  // 5 percentage points below maximum.
 #define STARVING_RETURN_TENTHS_PERCENT 100L
 typedef enum {
@@ -898,7 +898,7 @@ static void starter_measurement(uint32_t distance, uint32_t now) {
     } else {
         peak_candidate_valid = false;
     }
-    // Qualify doubling only after continuously valid readings for five minutes.
+    // Qualify doubling only after continuously valid readings for the configured peak hold time.
     if (!peak_qualified) {
         if (rise_tenths_percent >= PEAK_MIN_TENTHS_PERCENT) {
             if (!peak_hold_active) {
