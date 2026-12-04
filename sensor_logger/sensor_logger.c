@@ -40,8 +40,8 @@
 
 // Monitoring cadence; heater control independently remains at one second.
 #define DISPLAY_INTERVAL_MS 1000UL
-#define TEMPERATURE_INTERVAL_MS 1000UL
-#define DISTANCE_INTERVAL_MS 500UL
+#define TEMPERATURE_INTERVAL_MS 10000UL
+#define DISTANCE_INTERVAL_MS 10000UL
 
 #define FIXED_RESISTOR_OHMS 10000.0f
 #define THERMISTOR_NOMINAL_OHMS 10000.0f
@@ -61,19 +61,12 @@
 #define FEED_ALERT_DURATION_MS 2000U
 #define FEED_ALERT_REPEAT_MS 180000UL
 
-// PD7 -> 10k -> ESP32-CAM GPIO 13, with 20k from GPIO 13 to GND (5 V -> 3.3 V).
-// A short HIGH pulse tells the ESP32 to send a Blynk alert and take a photo:
-// once when STARVING is first reached, then hourly until the feeding button.
-#define CAMERA_TRIGGER_PULSE_MS 1000U
-#define CAMERA_TRIGGER_REPEAT_MS 3600000UL
-
 static volatile uint16_t buzzer_remaining_ms;
-static volatile uint16_t camera_trigger_remaining_ms;
 
 static void indicators_init(void) {
     // Active-high on/off outputs. A sustained tone requires an active buzzer.
-    PORTD &= (uint8_t)~(_BV(PD2) | _BV(PD7));
-    DDRD |= _BV(PD2) | _BV(PD7);
+    PORTD &= (uint8_t)~_BV(PD2);
+    DDRD |= _BV(PD2);
     PORTC &= (uint8_t)~_BV(PC3);
     DDRC |= _BV(PC3);
 }
@@ -129,13 +122,6 @@ ISR(TIMER0_COMPA_vect) {
         PORTC |= _BV(PC3);
     } else {
         PORTC &= (uint8_t)~_BV(PC3);
-    }
-    // ESP32-CAM trigger: HIGH for the pulse length, then back LOW.
-    if (camera_trigger_remaining_ms != 0U) {
-        --camera_trigger_remaining_ms;
-        PORTD |= _BV(PD7);
-    } else {
-        PORTD &= (uint8_t)~_BV(PD7);
     }
 }
 
@@ -331,8 +317,8 @@ static void heater_update(float dt_seconds) {
 // Timer1 fast PWM mode 14 at F_CPU/8 = 2 MHz (0.5 us ticks), TOP = ICR1 =
 // 39999 gives a 20 ms (50 Hz) frame. The hardware generates every pulse.
 #define STOP_US 1500U   // Pulse at which the servo stands still.
-#define FWD_US 1700U    // Pulse for the forward (open) spin.
-#define BACK_US 1300U   // Pulse for the back (close) spin.
+#define FWD_US 1300U    // Pulse for the forward (open) spin.
+#define BACK_US 1700U   // Pulse for the back (close) spin.
 #define FWD_MS 450U     // Forward spin time.
 #define BACK_MS 450U    // Back spin time, returning to the start.
 #define HOLD_MS 3000U   // Time stopped at the open position.
@@ -780,8 +766,8 @@ static void distance_filter_update(uint32_t distance_mm, uint32_t now) {
 
 #define RISING_THRESHOLD_TENTHS_PERCENT 100L
 #define PEAK_MIN_TENTHS_PERCENT 1000L  // 100% rise doubles baseline height.
-#define PEAK_HOLD_MS 10000UL  // Short confirmation for bench testing.
-#define COLLAPSE_HOLD_MS 5000UL  // Short confirmation for bench testing.
+#define PEAK_HOLD_MS 300000UL
+#define COLLAPSE_HOLD_MS 120000UL
 #define COLLAPSE_DROP_TENTHS_PERCENT 50L  // 5 percentage points below maximum.
 #define STARVING_RETURN_TENTHS_PERCENT 100L
 typedef enum {
@@ -819,15 +805,12 @@ static const char *starter_state_name(void) {
 
 static bool feed_alert_latched;
 static uint32_t last_feed_alert_ms;
-static uint32_t last_camera_trigger_ms;
 
 static void feed_alert_reset(void) {
     feed_alert_latched = false;
     ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
         buzzer_remaining_ms = 0U;
         PORTC &= (uint8_t)~_BV(PC3);
-        camera_trigger_remaining_ms = 0U;
-        PORTD &= (uint8_t)~_BV(PD7);
     }
 }
 
@@ -844,15 +827,6 @@ static void feed_alert_update(uint32_t now) {
         last_feed_alert_ms = now;
         ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
             buzzer_remaining_ms = FEED_ALERT_DURATION_MS;
-        }
-    }
-    // ESP32-CAM alert + photo: with the first alert, then hourly while latched.
-    if (start_alert ||
-        (feed_alert_latched &&
-         (uint32_t)(now - last_camera_trigger_ms) >= CAMERA_TRIGGER_REPEAT_MS)) {
-        last_camera_trigger_ms = now;
-        ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-            camera_trigger_remaining_ms = CAMERA_TRIGGER_PULSE_MS;
         }
     }
 }
@@ -924,7 +898,7 @@ static void starter_measurement(uint32_t distance, uint32_t now) {
     } else {
         peak_candidate_valid = false;
     }
-    // Qualify doubling only after continuously valid readings for the configured peak hold time.
+    // Qualify doubling only after continuously valid readings for five minutes.
     if (!peak_qualified) {
         if (rise_tenths_percent >= PEAK_MIN_TENTHS_PERCENT) {
             if (!peak_hold_active) {
@@ -1258,8 +1232,8 @@ static void lcd_test_run(void) {
 }
 
 int main(void) {
-    PORTD &= (uint8_t)~(_BV(PD2) | _BV(PD7));
-    DDRD |= _BV(PD2) | _BV(PD7);
+    PORTD &= (uint8_t)~_BV(PD2);
+    DDRD |= _BV(PD2);
     PORTC &= (uint8_t)~_BV(PC3);
     DDRC |= _BV(PC3);
     heater_init();
