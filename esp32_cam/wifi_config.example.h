@@ -11,6 +11,3 @@
 // Wi-Fi (2.4 GHz). Your phone must be on this same network to see the photos.
 static const char WIFI_SSID[] = "AirPennNet-Device";
 static const char WIFI_PASSWORD[] = "penn1740wifi";
-
-// New photo every 10 seconds (milliseconds).
-static const uint32_t SNAPSHOT_INTERVAL_MS = 10000UL;
