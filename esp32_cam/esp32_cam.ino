@@ -1,4 +1,4 @@
-// ESP32-CAM periodic JPEG snapshots, shown in the Blynk mobile app (AI-Thinker layout).
+// ESP32-CAM manual JPEG snapshots, shown in the Blynk mobile app (AI-Thinker layout).
 // The ESP32 serves /latest.jpg on the local network. After each capture it tells
 // Blynk the image URL, and the Blynk Image Gallery widget (V0) loads it.
 // The phone must be on the SAME Wi-Fi network as the camera.
@@ -6,7 +6,6 @@
 // Blynk setup:
 //   V0 = String datastream  -> Image Gallery widget (mobile app)
 //   V1 = Integer datastream (0-1) -> Button widget, Push mode ("take photo now")
-//   V2 = String datastream -> Terminal widget with Input Line enabled
 //
 // External libraries: WiFi, esp_camera, WebServer (Espressif), Blynk.
 // Select "AI Thinker ESP32-CAM" in Arduino IDE. Install the "Blynk" library.
@@ -19,11 +18,8 @@
 #include <esp_camera.h>
 #include <esp_heap_caps.h>
 #include <string.h>
-#include "feeding_plan.h"
 
-#ifndef FEEDING_TIME_ZONE
-#define FEEDING_TIME_ZONE "EST5EDT,M3.2.0/2,M11.1.0/2"
-#endif
+
 
 static WebServer server(80);
 static uint8_t *snapshot_data;
@@ -153,34 +149,6 @@ BLYNK_WRITE(V1) {
     }
 }
 
-// V2 Terminal input: local dough-mixing time followed by recipe starter grams.
-BLYNK_WRITE(V2) {
-    FeedingPlan plan;
-    const char *error = make_feeding_plan(param.asStr(), time(nullptr), plan);
-    if (error != nullptr) {
-        Blynk.virtualWrite(V2, error);
-        return;
-    }
-
-    struct tm feed_local;
-    char feed_date[32];
-    if (localtime_r(&plan.feed_at, &feed_local) == nullptr ||
-        strftime(feed_date, sizeof(feed_date), "%Y-%m-%d %H:%M %Z", &feed_local) == 0) {
-        Blynk.virtualWrite(V2, "Could not display the feed time.");
-        return;
-    }
-
-    const unsigned part = plan.grams_per_ingredient;
-    char result[240];
-    snprintf(result, sizeof(result),
-             "Feed %s\nKeep %u g starter. Add %u g water + %u g flour.\n"
-             "Use %u g when doubled and bubbly. About %u g left.\n"
-             "Peak estimate: 5 h at 78 F (26 C).",
-             feed_date, part, part, part, plan.recipe_grams,
-             3 * part - plan.recipe_grams);
-    Blynk.virtualWrite(V2, result);
-}
-
 static void serve_snapshot() {
     server.sendHeader("Cache-Control", "no-store");
     if (snapshot_data == nullptr) {
@@ -228,7 +196,6 @@ void setup() {
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-    configTzTime(FEEDING_TIME_ZONE, "pool.ntp.org", "time.nist.gov");
     last_wifi_retry_ms = millis();
     Serial.println("Connecting to 2.4 GHz Wi-Fi...");
 
