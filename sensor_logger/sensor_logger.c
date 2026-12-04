@@ -61,12 +61,19 @@
 #define FEED_ALERT_DURATION_MS 2000U
 #define FEED_ALERT_REPEAT_MS 180000UL
 
+// PD7 -> 10k -> ESP32-CAM GPIO 13, with 20k from GPIO 13 to GND (5 V -> 3.3 V).
+// A short HIGH pulse tells the ESP32 to send a Blynk alert and take a photo:
+// once when STARVING is first reached, then hourly until the feeding button.
+#define CAMERA_TRIGGER_PULSE_MS 1000U
+#define CAMERA_TRIGGER_REPEAT_MS 3600000UL
+
 static volatile uint16_t buzzer_remaining_ms;
+static volatile uint16_t camera_trigger_remaining_ms;
 
 static void indicators_init(void) {
     // Active-high on/off outputs. A sustained tone requires an active buzzer.
-    PORTD &= (uint8_t)~_BV(PD2);
-    DDRD |= _BV(PD2);
+    PORTD &= (uint8_t)~(_BV(PD2) | _BV(PD7));
+    DDRD |= _BV(PD2) | _BV(PD7);
     PORTC &= (uint8_t)~_BV(PC3);
     DDRC |= _BV(PC3);
 }
@@ -122,6 +129,13 @@ ISR(TIMER0_COMPA_vect) {
         PORTC |= _BV(PC3);
     } else {
         PORTC &= (uint8_t)~_BV(PC3);
+    }
+    // ESP32-CAM trigger: HIGH for the pulse length, then back LOW.
+    if (camera_trigger_remaining_ms != 0U) {
+        --camera_trigger_remaining_ms;
+        PORTD |= _BV(PD7);
+    } else {
+        PORTD &= (uint8_t)~_BV(PD7);
     }
 }
 
@@ -805,12 +819,15 @@ static const char *starter_state_name(void) {
 
 static bool feed_alert_latched;
 static uint32_t last_feed_alert_ms;
+static uint32_t last_camera_trigger_ms;
 
 static void feed_alert_reset(void) {
     feed_alert_latched = false;
     ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
         buzzer_remaining_ms = 0U;
         PORTC &= (uint8_t)~_BV(PC3);
+        camera_trigger_remaining_ms = 0U;
+        PORTD &= (uint8_t)~_BV(PD7);
     }
 }
 
@@ -827,6 +844,15 @@ static void feed_alert_update(uint32_t now) {
         last_feed_alert_ms = now;
         ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
             buzzer_remaining_ms = FEED_ALERT_DURATION_MS;
+        }
+    }
+    // ESP32-CAM alert + photo: with the first alert, then hourly while latched.
+    if (start_alert ||
+        (feed_alert_latched &&
+         (uint32_t)(now - last_camera_trigger_ms) >= CAMERA_TRIGGER_REPEAT_MS)) {
+        last_camera_trigger_ms = now;
+        ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+            camera_trigger_remaining_ms = CAMERA_TRIGGER_PULSE_MS;
         }
     }
 }
@@ -1232,8 +1258,8 @@ static void lcd_test_run(void) {
 }
 
 int main(void) {
-    PORTD &= (uint8_t)~_BV(PD2);
-    DDRD |= _BV(PD2);
+    PORTD &= (uint8_t)~(_BV(PD2) | _BV(PD7));
+    DDRD |= _BV(PD2) | _BV(PD7);
     PORTC &= (uint8_t)~_BV(PC3);
     DDRC |= _BV(PC3);
     heater_init();

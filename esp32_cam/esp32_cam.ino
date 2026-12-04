@@ -1,4 +1,9 @@
+<<<<<<< Updated upstream
 // ESP32-CAM manual JPEG snapshots, shown in the Blynk mobile app (AI-Thinker layout).
+=======
+// ESP32-CAM JPEG snapshots, shown in the Blynk mobile app (AI-Thinker layout).
+// A photo is taken only when a feeding alert fires or the V1 button is pressed.
+>>>>>>> Stashed changes
 // The ESP32 serves /latest.jpg on the local network. After each capture it tells
 // Blynk the image URL, and the Blynk Image Gallery widget (V0) loads it.
 // The phone must be on the SAME Wi-Fi network as the camera.
@@ -6,6 +11,20 @@
 // Blynk setup:
 //   V0 = String datastream  -> Image Gallery widget (mobile app)
 //   V1 = Integer datastream (0-1) -> Button widget, Push mode ("take photo now")
+<<<<<<< Updated upstream
+=======
+//   V2 = String datastream -> Terminal widget with Input Line enabled
+//   Event "time_to_feed" (Template > Events) with notifications enabled.
+//
+// Feeding alerts from the ATmega328PB:
+//   ATmega PD7 -> 10k -> ESP32 GPIO 13, and 20k from GPIO 13 -> GND.
+//   (The divider turns the 5 V pulse into about 3.3 V and holds the pin LOW
+//   while the ATmega resets.) ATmega GND -> ESP32 GND.
+//   The ATmega sends a ~1 s HIGH pulse when the starter becomes STARVING and
+//   again every hour until it is fed. Each pulse = one Blynk notification and
+//   one photo. A pulse that arrives while Blynk is offline is sent on reconnect.
+//   Photos load in the app only when the phone is on the camera's Wi-Fi.
+>>>>>>> Stashed changes
 //
 // External libraries: WiFi, esp_camera, WebServer (Espressif), Blynk.
 // Select "AI Thinker ESP32-CAM" in Arduino IDE. Install the "Blynk" library.
@@ -21,11 +40,18 @@
 
 
 
+#define FEED_TRIGGER_PIN 13        // From ATmega PD7, through the resistor divider.
+#define FEED_ALERT_EVENT "time_to_feed"   // Must match the Blynk event code.
+#define FEED_ALERT_MESSAGE "Your starter is hungry - time to feed!"
+
+// Set by the interrupt when the ATmega's pulse starts; cleared once the alert
+// has been sent. The interrupt catches the pulse even while loop() is busy.
+static volatile bool feed_alert_due;
+
 static WebServer server(80);
 static uint8_t *snapshot_data;
 static size_t snapshot_size;
 static uint32_t snapshot_time_ms;
-static uint32_t last_capture_attempt_ms;
 static uint32_t last_wifi_retry_ms;
 static uint32_t snapshot_number;
 static bool camera_ready;
@@ -144,11 +170,61 @@ BLYNK_CONNECTED() {
 // V1 button in the app: take a photo now.
 BLYNK_WRITE(V1) {
     if (param.asInt() == 1 && camera_ready) {
-        last_capture_attempt_ms = millis();   // restart the periodic timer
         capture_snapshot();
     }
 }
 
+<<<<<<< Updated upstream
+=======
+// V2 Terminal input: local dough-mixing time followed by recipe starter grams.
+BLYNK_WRITE(V2) {
+    FeedingPlan plan;
+    const char *error = make_feeding_plan(param.asStr(), time(nullptr), plan);
+    if (error != nullptr) {
+        Blynk.virtualWrite(V2, error);
+        return;
+    }
+
+    struct tm feed_local;
+    char feed_date[32];
+    if (localtime_r(&plan.feed_at, &feed_local) == nullptr ||
+        strftime(feed_date, sizeof(feed_date), "%Y-%m-%d %H:%M %Z", &feed_local) == 0) {
+        Blynk.virtualWrite(V2, "Could not display the feed time.");
+        return;
+    }
+
+    const unsigned part = plan.grams_per_ingredient;
+    char result[240];
+    snprintf(result, sizeof(result),
+             "Feed %s\nKeep %u g starter. Add %u g water + %u g flour.\n"
+             "Use %u g when doubled and bubbly. About %u g left.\n"
+             "Peak estimate: 5 h at 78 F (26 C).",
+             feed_date, part, part, part, plan.recipe_grams,
+             3 * part - plan.recipe_grams);
+    Blynk.virtualWrite(V2, result);
+}
+
+// Runs the moment GPIO 13 goes LOW -> HIGH (start of the ATmega's pulse).
+static void IRAM_ATTR on_feed_pulse() {
+    feed_alert_due = true;
+}
+
+// Sends the notification and a photo for a received pulse. If Blynk is not
+// connected yet, the alert stays due and is sent once it reconnects.
+// The ATmega decides when to pulse (STARVING, then hourly until fed).
+static void update_feed_alert() {
+    if (!feed_alert_due || !Blynk.connected()) {
+        return;
+    }
+    feed_alert_due = false;
+    Blynk.logEvent(FEED_ALERT_EVENT, FEED_ALERT_MESSAGE);
+    Serial.println("Feeding pulse received; alert sent to Blynk.");
+    if (camera_ready) {
+        capture_snapshot();
+    }
+}
+
+>>>>>>> Stashed changes
 static void serve_snapshot() {
     server.sendHeader("Cache-Control", "no-store");
     if (snapshot_data == nullptr) {
@@ -193,6 +269,8 @@ void setup() {
     }
 
     camera_ready = camera_init();
+    pinMode(FEED_TRIGGER_PIN, INPUT_PULLDOWN);   // LOW unless the ATmega pulses.
+    attachInterrupt(digitalPinToInterrupt(FEED_TRIGGER_PIN), on_feed_pulse, RISING);
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
@@ -205,7 +283,10 @@ void setup() {
     server.on("/latest.jpg", HTTP_GET, serve_snapshot);
     server.onNotFound([]() { server.send(404, "text/plain", "Not found"); });
     server.begin();
+<<<<<<< Updated upstream
 
+=======
+>>>>>>> Stashed changes
 }
 
 void loop() {
@@ -228,15 +309,20 @@ void loop() {
 
     if (!connected && (uint32_t)(now - last_wifi_retry_ms) >= 15000UL) {
         last_wifi_retry_ms = now;
+        Serial.printf("WiFi status: %d\n", WiFi.status());
         WiFi.reconnect();
     }
+<<<<<<< Updated upstream
     if (!connected && (uint32_t)(now - last_wifi_retry_ms) >= 15000UL) {
     last_wifi_retry_ms = now;
     Serial.printf("WiFi status: %d\n", WiFi.status());   // ← add this
     WiFi.reconnect();
     }
+=======
+>>>>>>> Stashed changes
     if (connected) {
         Blynk.run();
+        update_feed_alert();
         server.handleClient();
     }
     delay(2);
