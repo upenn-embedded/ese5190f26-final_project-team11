@@ -498,7 +498,7 @@ static void servo_update(uint32_t now) {
 // Portrait 128x160. Some panel revisions need different offsets/color order.
 #define TFT_X_OFFSET 0U
 #define TFT_Y_OFFSET 0U
-#define TFT_MADCTL 0xC0U
+#define TFT_MADCTL 0xA0U  // Landscape: swap row/column addressing.
 #define TFT_WHITE 0xFFFFU
 #define TFT_GREEN 0x07E0U
 #define TFT_RED 0xF800U
@@ -526,7 +526,7 @@ static void tft_window(uint8_t y, uint8_t height) {
     tft_spi_byte(0);
     tft_spi_byte(TFT_X_OFFSET);
     tft_spi_byte(0);
-    tft_spi_byte(127U + TFT_X_OFFSET);
+    tft_spi_byte(159U + TFT_X_OFFSET);
     tft_command(0x2B);  // RASET: inclusive row range.
     tft_spi_byte(0);
     tft_spi_byte(y + TFT_Y_OFFSET);
@@ -536,7 +536,7 @@ static void tft_window(uint8_t y, uint8_t height) {
 }
 
 static void tft_clear(void) {
-    tft_window(0U, 160U);
+    tft_window(0U, 128U);
     for (uint16_t pixel = 0; pixel < 128U * 160U; ++pixel) {
         tft_spi_byte(TFT_BACKGROUND >> 8);
         tft_spi_byte(TFT_BACKGROUND & 0xFFU);
@@ -601,11 +601,11 @@ static uint16_t tft_glyph(char character) {
     return 0U;
 }
 
-// One 16-character row, 2x scaling. Opaque drawing removes old digits.
-// Only 32 bytes of glyph data are buffered, with no full-screen framebuffer.
+// One 20-character row, 2x scaling. Opaque drawing removes old digits.
+// Only 40 bytes of glyph data are buffered, with no full-screen framebuffer.
 static void tft_line(uint8_t y, const char *text, uint16_t foreground) {
-    uint16_t glyphs[16];
-    for (uint8_t column = 0U; column < 16U; ++column) {
+    uint16_t glyphs[20];
+    for (uint8_t column = 0U; column < 20U; ++column) {
         glyphs[column] = tft_glyph(*text);
         if (*text != '\0') {
             ++text;
@@ -614,7 +614,7 @@ static void tft_line(uint8_t y, const char *text, uint16_t foreground) {
     tft_window(y, 10U);
     for (uint8_t row = 0U; row < 10U; ++row) {
         const uint8_t shift = 12U - 3U * (row / 2U);
-        for (uint8_t column = 0U; column < 16U; ++column) {
+        for (uint8_t column = 0U; column < 20U; ++column) {
             for (uint8_t x = 0U; x < 8U; ++x) {
                 const bool ink = x < 6U &&
                     ((glyphs[column] >> shift) & (4U >> (x / 2U)));
@@ -966,13 +966,13 @@ static void display_toast(ToastMood mood) {
     const uint16_t crust = 0xC3A7U;
     const uint16_t crumb = 0xFF19U;
     const uint16_t face = 0x4982U;
-    tft_window(19U, 44U);
+    tft_window(16U, 44U);
     for (uint8_t row = 0U; row < 44U; ++row) {
         const uint8_t art_y = row / 4U;
-        for (uint8_t x = 0U; x < 128U; ++x) {
+        for (uint8_t x = 0U; x < 160U; ++x) {
             uint16_t color = TFT_BACKGROUND;
-            if (x >= 40U && x < 88U) {
-                const uint8_t art_x = (x - 40U) / 4U;
+            if (x >= 56U && x < 104U) {
+                const uint8_t art_x = (x - 56U) / 4U;
                 const char pixel = (char)pgm_read_byte(&toast[art_y][art_x]);
                 if (pixel == '#') {
                     color = crust;
@@ -1041,7 +1041,7 @@ static void display_update(uint32_t now) {
 
     tft_line(3U, "STARTER MONITOR", TFT_GREEN);
     display_toast(mood);
-    tft_line(70U, status, status_color);
+    tft_line(62U, status, status_color);
 
     if (display_temperature_valid) {
         const int32_t centi_c = display_temperature_centi_c;
@@ -1050,26 +1050,26 @@ static void display_update(uint32_t now) {
         snprintf(text, sizeof(text), "TEMP %s%lu.%lu C",
                  centi_c < 0 && tenths != 0U ? "-" : "",
                  (unsigned long)(tenths / 10U), (unsigned long)(tenths % 10U));
-        tft_line(89U, text, TFT_WHITE);
+        tft_line(75U, text, TFT_WHITE);
     } else {
-        tft_line(89U, "CHECK TEMP PROBE", TFT_YELLOW);
+        tft_line(75U, "CHECK TEMP PROBE", TFT_YELLOW);
     }
 
     if (state_valid) {
         snprintf(text, sizeof(text), "RISE %ld%%",
                  (long)(rise_tenths_percent / 10L));
-        tft_line(106U, text, TFT_WHITE);
+        tft_line(88U, text, TFT_WHITE);
     } else {
-        tft_line(106U, "", TFT_WHITE);
+        tft_line(88U, "", TFT_WHITE);
     }
 
     const uint32_t minutes = (now - feeding_started_ms) / 60000UL;
     if (feeding_count != 0U) {
         snprintf(text, sizeof(text), "FED %luH%02luM AGO",
                  (unsigned long)(minutes / 60U), (unsigned long)(minutes % 60U));
-        tft_line(123U, text, TFT_WHITE);
+        tft_line(101U, text, TFT_WHITE);
     } else {
-        tft_line(123U, "", TFT_WHITE);
+        tft_line(101U, "", TFT_WHITE);
     }
 
     const char *warning = "";
@@ -1088,15 +1088,15 @@ static void display_update(uint32_t now) {
     } else if (!display_distance_valid) {
         warning = "CHECK JAR SENSOR";
     }
-    tft_line(145U, warning, warning_color);
+    tft_line(115U, warning, warning_color);
 }
 
 static void display_feeding_in_progress(void) {
     tft_clear();
     display_toast(TOAST_NEUTRAL);
-    tft_line(70U, "FEEDING", TFT_YELLOW);
-    tft_line(91U, "HOLD BUTTON", TFT_WHITE);
-    tft_line(106U, "WHEN DONE", TFT_WHITE);
+    tft_line(62U, "FEEDING", TFT_YELLOW);
+    tft_line(75U, "HOLD BUTTON", TFT_WHITE);
+    tft_line(88U, "WHEN DONE", TFT_WHITE);
 }
 
 static void display_reset_after_feeding(void) {
@@ -1104,7 +1104,7 @@ static void display_reset_after_feeding(void) {
     display_rate_valid = false;
     starter_reset();
     tft_clear();
-    tft_line(70U, "CHECKING STARTER", TFT_WHITE);
+    tft_line(62U, "CHECKING STARTER", TFT_WHITE);
 }
 
 static void take_and_print_sample(uint32_t elapsed_ms, bool sample_distance,
@@ -1222,7 +1222,7 @@ static void lcd_test_run(void) {
     for (;;) {
         char text[17];
         snprintf(text, sizeof(text), "SECONDS %lu", (unsigned long)seconds);
-        tft_line(138U, text, TFT_WHITE);
+        tft_line(115U, text, TFT_WHITE);
         uart_print("LCD seconds: ");
         uart_print_u32(seconds);
         uart_print("\r\n");
