@@ -765,7 +765,8 @@ static void distance_filter_update(uint32_t distance_mm, uint32_t now) {
 }
 
 #define RISING_THRESHOLD_TENTHS_PERCENT 100L
-#define PEAK_MIN_TENTHS_PERCENT 1000L  // 100% rise doubles baseline height.
+#define PEAK_MIN_TENTHS_PERCENT 200L  // Require meaningful growth: 20% rise.
+#define PLATEAU_BAND_TENTHS_PERCENT 20L  // At most 2 percentage points of variation.
 #define PEAK_HOLD_MS 300000UL
 #define COLLAPSE_HOLD_MS 120000UL
 #define COLLAPSE_DROP_TENTHS_PERCENT 50L  // 5 percentage points below maximum.
@@ -786,6 +787,8 @@ static bool peak_qualified;
 static bool peak_hold_active;
 static bool decline_hold_active;
 static uint32_t peak_hold_started_ms;
+static int32_t plateau_low;
+static int32_t plateau_high;
 static uint32_t decline_hold_started_ms;
 static bool peak_candidate_valid;
 static int32_t peak_candidate_tenths_percent;
@@ -898,19 +901,27 @@ static void starter_measurement(uint32_t distance, uint32_t now) {
     } else {
         peak_candidate_valid = false;
     }
-    // Qualify doubling only after continuously valid readings for five minutes.
-    if (!peak_qualified) {
-        if (rise_tenths_percent >= PEAK_MIN_TENTHS_PERCENT) {
-            if (!peak_hold_active) {
-                peak_hold_active = true;
-                peak_hold_started_ms = now;
-            }
-            if ((uint32_t)(now - peak_hold_started_ms) >= PEAK_HOLD_MS) {
-                peak_qualified = true;
-            }
-        } else {
-            peak_hold_active = false;
+    // A plateau is a bounded range across the entire hold, not just a
+    // sequence of small changes that could hide continuing slow growth.
+    if (!has_collapsed && rise_tenths_percent >= PEAK_MIN_TENTHS_PERCENT) {
+        if (!peak_hold_active) {
+            peak_hold_active = true;
+            peak_hold_started_ms = now;
+            plateau_low = plateau_high = rise_tenths_percent;
         }
+        if (rise_tenths_percent < plateau_low) plateau_low = rise_tenths_percent;
+        if (rise_tenths_percent > plateau_high) plateau_high = rise_tenths_percent;
+        if (plateau_high - plateau_low > PLATEAU_BAND_TENTHS_PERCENT) {
+            // Renewed upward growth cancels the peak estimate; downward
+            // movement retains an already qualified peak for drop detection.
+            if (rise_tenths_percent == plateau_high) peak_qualified = false;
+            plateau_low = plateau_high = rise_tenths_percent;
+            peak_hold_started_ms = now;
+        } else if ((uint32_t)(now - peak_hold_started_ms) >= PEAK_HOLD_MS) {
+            peak_qualified = true;
+        }
+    } else {
+        peak_hold_active = false;
     }
     const bool below_peak = peak_qualified &&
         peak_rise_tenths_percent - rise_tenths_percent >= COLLAPSE_DROP_TENTHS_PERCENT;
@@ -926,7 +937,7 @@ static void starter_measurement(uint32_t distance, uint32_t now) {
         decline_hold_active = false;
     }
 
-    // These are height-based estimates. Peak means approximately doubled.
+    // Height-based estimates: a sustained plateau qualifies the peak.
     // Once a decline is confirmed, retain that history until the feeding reset.
     if (has_collapsed) {
         starter_state =
