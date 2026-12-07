@@ -44,7 +44,7 @@ The numerical limits below are revised acceptance targets. A result is pending u
 | ID | Requirement | Validation method |
 |---|---|---|
 | SRS-01 | Sample temperature every 60 s and distance every 300 s in normal mode. Test mode uses 3 s and 0.5 s. Use three valid ToF frames per median, temporal filtering with a 2 s time constant, and a 1-percentage-point rise deadband. Invalid batches produce NA. | V01–V03. Also compare 20 timestamp intervals with the configured interval, allowing ±10%, and compare stationary raw/filtered rise variation over 60 s. |
-| SRS-02 | Estimate Fed below 10% rise and Rising from 10% before a peak is qualified. Qualify Peaked after at least 20% rise and a plateau spanning no more than 2 percentage points for 5 minutes. Renewed upward growth beyond the plateau band cancels the peak estimate. After a qualified peak, confirm Collapsing when rise stays at least 5 percentage points below the confirmed maximum for 2 minutes. Show Starving once a confirmed collapse returns to 10% rise or less. Feeding reset clears the history. | V8 real-starter observations and a controlled target sequence: rise above 20%, hold a plateau for 5 minutes, then hold a drop of at least 5 percentage points for 2 minutes and return to 10% or less. Test brief spikes, interrupted plateaus, renewed growth and feeding reset. Record timestamps and expected/actual states; label any shortened test timings. |
+| SRS-02 | Estimate Fed below 10% rise, Rising from 10%, and Peaked after two readings confirm at least 90% rise. Confirm Collapsing after two readings at least 5 percentage points below the tracked maximum. Show Starving after a previously peaked starter returns to 10% rise or less. | V8 real-starter observations, plus a controlled target sequence crossing each threshold. Record expected and actual states. |
 | SRS-03 | Update the LCD within 1 s of a new value. Show temperature, percentage rise and state. When Starving, activate the feeding alert for 2 s every 180 s until feeding starts. | V05 display/serial comparison. Time three alert bursts and their repeat intervals. |
 | SRS-04 | Capture a JPEG on the Blynk photo-button request. Display the new image in Blynk within 10 s of capture while the phone and camera share Wi-Fi. | Test five manual requests and serial capture timestamps. |
 | SRS-05 | Regulate to 25 °C, targeting steady error within ±1 °C for 10 min, overshoot no more than 2 °C, and settling within 10 min. Limit heater duty to 30%. At 30 °C or an invalid thermistor reading, latch heating off within one 1 s control cycle. | V07 temperature/duty log and reference thermometer. Record settling-band definition, overshoot, steady error and shutdown timing. |
@@ -52,7 +52,7 @@ The numerical limits below are revised acceptance targets. A result is pending u
 
 **Reasons for changes.** 
 
-SRS-01 now distinguishes slow fermentation monitoring from fast demonstration timing and specifies the filter added to reduce rise jitter. SRS-02 replaces the doubling threshold with sustained plateau and decline detection so a starter can peak below doubling; the 20% growth minimum and timed confirmation reduce false transitions from jitter. These height-based estimates still require real-starter validation. SRS-04 replaces the regression-based prediction because the team judged it to add limited value, and adds visual monitoring through the camera/Blynk. SRS-05 specifies the implemented heating-only PID and its shutdown limits. SRS-06 uses an equal-weight feeding plan and a fixed peak estimate.
+SRS-01 now distinguishes slow fermentation monitoring from fast demonstration timing and specifies the filter added to reduce rise jitter. SRS-02 uses explicit, adjustable height thresholds. SRS-04 replaces the regression-based prediction because the team judged it to add limited value, and adds visual monitoring through the camera/Blynk. SRS-05 specifies the implemented heating-only PID and its shutdown limits. SRS-06 uses an equal-weight feeding plan and a fixed peak estimate.
 
 ### 6. Hardware Requirements Specification (HRS)
 
@@ -322,7 +322,29 @@ If you’ve never made a GitHub pages website before, you can follow this webpag
 |        |                                                                                                                                    |                                                                                                                         |
 
 ### 4. Conclusion
+Conclusion
 
+Reflect on your project. Some questions to address:
+What did you learn from it?
+Throughout this project we learned a lot about how to split up work between people to have easier integration in the end, seeing what components go together well, or depend on other things to be finished.
+
+What went well? What accomplishments are you proud of?
+We created a devive that has a lot of the functionality we desired, with a lot of aspects that are beneficial for the actual use case, not just added in to meet requirements. 
+
+What did you learn/gain from this experience?
+One thing that we learned was how to use people's different work styles to stay on track and accomadate different schedules. For example, dividing work that could be done further or closer to the deadline based on when people prefered to get things done. 
+
+Did you have to change your approach?
+We ended up revising a few features of our project to create things that would be more useful. One idea we had originally was to use ML with the rise to give predictions on when the starter would be at its peak activity. However, we decided that using ML for this would be an overkill and that the poteitally slightly better time estimates wouldn;t improve the quality of the starter that much. We instead switched this out for a wifi-connected camera so that the user can request photos of the starter as desired. 
+
+What could have been done differently?
+One thing that would have been helpful is to use neater wiring. A lot of the wires we used were very long and stood pretty high above the breadboard, which made debugging and moving things around difficult. When we worked on putting everything in the final enclosure, the wires often came out of the board. 
+
+Did you encounter obstacles that you didn’t anticipate?
+One specific issue we had trouble with was unexpected wiring for the voltage shifter between the ESP32-CAM and the ATmega. We somehow had a different model of the level shifter and than was used in Lab 4, so the camera activation didn't work when we wired it the same way we did for the previous lab. The level shifters looked the same but had slightly different pins, which is a good reminder to check components.  
+
+What could be the next step for this project?
+One next step for this project is to update the shape of the flour dispenser holder. Currently if there's too much flour, the flour at the bottom gets compressed and doesn't fall through on its own. Some useful additional features are having the device mix the starter or including a scale to integrate with the flour dispanser to let out a specific amout of flour. 
 
 ## References
 
