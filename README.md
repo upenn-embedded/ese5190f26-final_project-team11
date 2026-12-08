@@ -48,11 +48,10 @@ The numerical limits below are revised acceptance targets. A result is pending u
 | SRS-03 | Update the LCD within 1 s of a new value. Show temperature, percentage rise and state. When Starving, activate the feeding alert for 2 s every 180 s until feeding starts. | V05 display/serial comparison. Time three alert bursts and their repeat intervals. |
 | SRS-04 | Capture a JPEG on the Blynk photo-button request. Display the new image in Blynk within 10 s of capture while the phone and camera share Wi-Fi. | Test five manual requests and serial capture timestamps. |
 | SRS-05 | Regulate to 25 °C, targeting steady error within ±1 °C for 10 min, overshoot no more than 2 °C, and settling within 10 min. Limit heater duty to 30%. At 30 °C or an invalid thermistor reading, latch heating off within one 1 s control cycle. | V07 temperature/duty log and reference thermometer. Record settling-band definition, overshoot, steady error and shutdown timing. |
-| SRS-06 | Accept a requested baking time and recommend a feeding time and feed ratio. Recommendations must match five documented reference feeding plans. | See the Blynk feeding planner and reference cases below. |
 
 **Reasons for changes.** 
 
-SRS-01 now distinguishes slow fermentation monitoring from fast demonstration timing and specifies the filter added to reduce rise jitter. SRS-02 uses explicit, adjustable height thresholds. SRS-04 replaces the regression-based prediction because the team judged it to add limited value, and adds visual monitoring through the camera/Blynk. SRS-05 specifies the implemented heating-only PID and its shutdown limits. SRS-06 uses an equal-weight feeding plan and a fixed peak estimate.
+SRS-01 now distinguishes slow fermentation monitoring from fast demonstration timing and specifies the filter added to reduce rise jitter. SRS-02 uses explicit, adjustable height thresholds. SRS-04 replaces the regression-based prediction because the team judged it to add limited value, and adds visual monitoring through the camera/Blynk. SRS-05 specifies the implemented heating-only PID and its shutdown limits.
 
 ### 6. Hardware Requirements Specification (HRS)
 
@@ -235,27 +234,6 @@ Device demonstration completed during TA check-off. Showed PID with the Peltier 
 | SRS-03: Display and feeding alerts | LCD, LED and buzzer implemented. V05 records LCD/serial agreement; alert timing still needs recording. |
 | SRS-04: Camera/Blynk images | Implemented in place of the proposed machine-learning feature. Still needs time validation. |
 | SRS-05: Heating PID | Bench-tested; V07 results are below. The full 10-minute stability check and shutdown timing still need documentation. |
-| SRS-06: Feeding schedule recommendations | Implemented in the ESP32-CAM sketch. Live Blynk validation is pending. |
-
-#### Blynk feeding planner
-
-On the ESP32-CAM device template, add a **String** virtual datastream on **V2**. In the mobile dashboard, add a **Terminal** widget named **Feeding Planner**, assign it to V2, and enable **Input Line**, **Add new line**, and **Autoscroll**. Leave latest-value sync disabled for V2 so a reconnect does not replay an old request. Keep the camera datastreams on V0 and V1. Before uploading, set `BLYNK_TEMPLATE_ID`, `BLYNK_TEMPLATE_NAME`, and `BLYNK_AUTH_TOKEN` from your device in the local `esp32_cam/wifi_config.h`. [Blynk Terminal setup](https://docs.blynk.io/en/blynk.apps/widgets-displays/terminal)
-
-Enter the time you want to **mix the dough**, followed by the grams of ripe starter your recipe calls for. Use `YYYY-MM-DD HH:MM grams` in 24-hour time. The ESP32 syncs its clock over Wi-Fi and defaults to US Eastern time. To use another time zone, define `FEEDING_TIME_ZONE` as a POSIX TZ string in your local `esp32_cam/wifi_config.h`.
-
-The plan feeds equal weights of mature starter, water, and flour (1:1:1). Each amount is rounded up to a whole gram so about 15–17 g remains after taking the recipe portion. The recommended feed is five hours before mixing, based on a typical 4–6 hour peak at 78°F (about 26°C). Starter activity and temperature can shift the peak. Use it when it has roughly doubled and is bubbly. [King Arthur feeding trials](https://www.kingarthurbaking.com/blog/2025/03/13/sourdough-feeding-ratios) [King Arthur feeding guide](https://www.kingarthurbaking.com/recipes/feeding-and-maintaining-your-sourdough-starter-recipe)
-
-Reference cases assume US Eastern time and submission before the indicated feed time. Keep the stated amount in the jar and add that same weight each of water and flour.
-
-| Terminal input | Feed time | Each ingredient | Left after mixing |
-|---|---|---|---|
-| `2026-12-01 08:00 1` | Dec 1, 03:00 EST | 6 g | 17 g |
-| `2026-12-01 13:30 75` | Dec 1, 08:30 EST | 30 g | 15 g |
-| `2026-12-01 08:00 100` | Dec 1, 03:00 EST | 39 g | 17 g |
-| `2026-12-01 01:15 101` | Nov 30, 20:15 EST | 39 g | 16 g |
-| `2027-03-14 06:30 200` | Mar 14, 00:30 EST | 72 g | 16 g |
-
-The planner returns instructions on request. The calculation lives in `esp32_cam/feeding_plan.h` and returns a feed timestamp and gram amounts that a future ATmega interface can consume.
 
 #### V07 — Heater control
 
@@ -285,7 +263,7 @@ The planner returns instructions on request. The calculation lives in `esp32_cam
 
 ### 6. Remaining elements
 
-Finalize real-starter testing and record time lapses for final demo. Validate feeding schedules in Blynk, refine the enclosure and clean up wiring. Add a website for viewing camera images alongside Blynk. Water/flour measurement or stirring are possible extensions.
+Finalize real-starter testing and record time lapses for final demo. Refine the enclosure and clean up wiring. Add a website for viewing camera images alongside Blynk. Water/flour measurement or stirring are possible extensions.
 
 ### 7. Remaining risks and mitigation
 
