@@ -12,7 +12,7 @@
 
 **GitHub Repository URL:** https://github.com/upenn-embedded/ese5190f26-final_project-team11
 
-**GitHub Pages Website URL:** https://ubiquitous-lamp-nkzynom.pages.github.io/
+**GitHub Pages Website URL:** [https://ubiquitous-lamp-nkzynom.pages.github.io/](https://upenn-embedded.github.io/ese5190f26-final_project-team11/)
 
 ## Final Project Proposal
 
