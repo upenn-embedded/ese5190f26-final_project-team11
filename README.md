@@ -282,7 +282,14 @@ If you’ve never made a GitHub pages website before, you can follow this webpag
 
 ### 1. Video
 
+https://drive.google.com/file/d/1tmpPoL_2EXAwfEP2Fywp04KIcw4J2nZu/view?usp=sharing
+
 ### 2. Images
+
+![Sketch](./demoday_us.jpg)
+
+![Sketch](./demodaypicture.jpg)
+
 
 ### 3. Results
 
